@@ -98,6 +98,8 @@
     "totalHoursWorked": "Worked hours today"
   },
   "employees": {
+    "employee": "employee",
+    "noSearchResults": "No employees match your search.",
     "addEmployee": "Add employee",
     "editEmployee": "Edit employee",
     "name": "Full name",
@@ -163,6 +165,9 @@
     "earlyLeaveShort": "Early {{minutes}}m"
   },
   "payroll": {
+    "exportPdf": "Export PDF",
+    "currency": "Currency",
+    "pdfSaved": "PDF saved to {{path}}",
     "title": "Payslips",
     "generatePayslip": "Create payslip",
     "editPayslip": "Edit payslip",
@@ -359,6 +364,7 @@
     "status": "Status",
     "loading": "Loading...",
     "retry": "Retry",
+    "refresh": "Refresh",
     "yes": "Yes",
     "no": "No",
     "optional": "optional",

@@ -98,6 +98,8 @@
     "totalHoursWorked": "ساعات العمل اليوم"
   },
   "employees": {
+    "employee": "موظف",
+    "noSearchResults": "لم يتم العثور على أي موظف مطابق للبحث.",
     "addEmployee": "إضافة موظف",
     "editEmployee": "تعديل بيانات الموظف",
     "name": "الاسم الكامل",
@@ -163,6 +165,9 @@
     "earlyLeaveShort": "خروج مبكر {{minutes}} د"
   },
   "payroll": {
+    "exportPdf": "تصدير PDF",
+    "currency": "العملة",
+    "pdfSaved": "تم حفظ ملف PDF في {{path}}",
     "title": "كشوف الرواتب",
     "generatePayslip": "إنشاء كشف راتب",
     "editPayslip": "تعديل كشف الراتب",
@@ -359,6 +364,7 @@
     "status": "الحالة",
     "loading": "جارٍ التحميل...",
     "retry": "إعادة المحاولة",
+    "refresh": "تحديث",
     "yes": "نعم",
     "no": "لا",
     "optional": "اختياري",

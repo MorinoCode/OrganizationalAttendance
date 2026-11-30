@@ -55,6 +55,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
   const [form, setForm] = useState<EmployeeFormState | null>(null)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<Employee | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
   const [reporting, setReporting] = useState<Employee | null>(null)
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
 
@@ -143,7 +144,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
   }
 
   const handleDelete = async () => {
-    if (!deleting) return
+    if (!deleting || deletingBusy) return
+    setDeletingBusy(true)
     try {
       await api.employees.remove(deleting.id)
       setDeleting(null)
@@ -151,6 +153,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
     } catch (caught) {
       setDeleting(null)
       handleError(caught)
+    } finally {
+      setDeletingBusy(false)
     }
   }
 
@@ -227,14 +231,18 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
                 <tr>
                   <td colSpan={8} className="px-6 py-16 text-center text-sm text-slate-500">
                     <User className="mx-auto mb-3 h-12 w-12 text-slate-600 opacity-60" aria-hidden />
-                    <p className="text-base font-semibold text-slate-400">{t("employees.noEmployees")}</p>
-                    <button
-                      type="button"
-                      onClick={openAdd}
-                      className="btn btn-primary mt-4 text-xs"
-                    >
-                      {t("employees.addEmployee")}
-                    </button>
+                    <p className="text-base font-semibold text-slate-400">
+                      {employees.length === 0 ? t("employees.noEmployees") : t("employees.noSearchResults")}
+                    </p>
+                    {employees.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={openAdd}
+                        className="btn btn-primary mt-4 text-xs"
+                      >
+                        {t("employees.addEmployee")}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -462,6 +470,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
 
       <ConfirmDialog
         isOpen={Boolean(deleting)}
+        busy={deletingBusy}
         title={t("employees.deletePermanent")}
         message={`${deleting?.fullName ?? ""} — ${t("employees.confirmDelete")}`}
         confirmLabel={t("employees.deletePermanent")}

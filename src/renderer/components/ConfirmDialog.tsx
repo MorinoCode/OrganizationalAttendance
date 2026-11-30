@@ -33,11 +33,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     if (!isOpen) return
     confirmRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel()
+      if (event.key === "Escape" && !busy) onCancel()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [isOpen, onCancel])
+  }, [isOpen, busy, onCancel])
 
   if (!isOpen) return null
 
@@ -83,7 +83,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="rounded-md p-1 text-[#7b7063] transition-colors hover:bg-[rgba(255,246,230,0.06)] hover:text-[#f4ece0] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c08f38]/50"
+              disabled={busy}
+              className="rounded-md p-1 text-[#7b7063] transition-colors hover:bg-[rgba(255,246,230,0.06)] hover:text-[#f4ece0] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c08f38]/50 disabled:opacity-50"
               aria-label={t("common.close")}
             >
               <X className="h-4 w-4" />
@@ -93,7 +94,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <p className="mb-6 text-[0.8rem] leading-relaxed text-[#c0b4a3]">{message}</p>
 
           <div className="flex gap-2.5">
-            <button type="button" onClick={onCancel} className="btn btn-ghost flex-1">
+            <button type="button" onClick={onCancel} disabled={busy} className="btn btn-ghost flex-1">
               {cancelLabel}
             </button>
             <button

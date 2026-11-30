@@ -10,6 +10,7 @@ import {
   Coffee,
   Gauge,
   MessageCircle,
+  RefreshCw,
   Timer,
   TrendingUp,
   Users,
@@ -53,7 +54,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       const [empList, todayList, pastList, insightData] = await Promise.all([
         api.employees.list(true),
         api.attendance.today(),
-        api.attendance.list({ fromDate: addDays(today, -30), toDate: addDays(today, -1) }),
+        api.attendance.list({ fromDate: addDays(today, -365), toDate: addDays(today, -1) }),
         api.reports.dashboardInsights(6)
       ])
       setEmployees(empList)
@@ -73,6 +74,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   useEffect(() => {
     void loadData()
+    const timer = setInterval(() => {
+      void loadData()
+    }, 60000)
+    return () => clearInterval(timer)
   }, [loadData])
 
   const activeEmployees = useMemo(
@@ -217,11 +222,33 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     window.open(`https://wa.me/${phone}?text=${text}`, "_blank")
   }
 
+  if (loading && !insights) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgba(214,171,91,0.2)] border-t-[#d6ab5b]" />
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       {error && (
         <FeedbackBanner tone="error" message={error} onClose={() => setError(null)} />
       )}
+
+      <div className="flex items-center justify-between no-print">
+        <h2 className="text-base font-semibold text-[#f4ece0]">{t("admin.overview")}</h2>
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          disabled={loading}
+          className="flex items-center gap-1.5 rounded-lg border border-[color:var(--line)] bg-[rgba(255,246,230,0.03)] px-3 py-1.5 text-xs font-medium text-[#c0b4a3] transition-colors hover:bg-[rgba(255,246,230,0.08)] disabled:opacity-50"
+          title={t("common.refresh")}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+          <span>{t("common.refresh")}</span>
+        </button>
+      </div>
 
       <div className="panel overflow-hidden no-print">
         <div className="grid grid-cols-2 gap-px bg-[rgba(214,186,140,0.1)] sm:grid-cols-3 lg:grid-cols-5">
@@ -389,7 +416,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </p>
           ) : (
             <div className="space-y-3 pt-1">
-              {employeeMonthHours.list.slice(0, 7).map(item => {
+              {employeeMonthHours.list.slice(0, 10).map(item => {
                 const percent = Math.min(100, Math.round((item.minutes / employeeMonthHours.max) * 100))
                 return (
                   <div key={item.id} className="space-y-1">

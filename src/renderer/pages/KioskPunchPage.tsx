@@ -26,7 +26,12 @@ function liveMinutes(record: AttendanceRecord, now: number): number {
   if (!record.punchInAt) return 0
   const end = record.punchOutAt ?? now
   const gross = Math.max(0, Math.floor((end - record.punchInAt) / 60000))
-  return Math.max(0, gross - record.breakMinutes)
+  let totalBreak = record.breakMinutes
+  const activeBreak = record.breaks?.find(b => b.breakEndAt === null)
+  if (activeBreak) {
+    totalBreak += Math.max(0, Math.floor((now - activeBreak.breakStartAt) / 60000))
+  }
+  return Math.max(0, gross - totalBreak)
 }
 
 export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) => {
@@ -89,13 +94,23 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
   const activeRecord = selectedRecords.find(item => !item.punchOutAt)
   const latestRecord = selectedRecords[0]
   const record = activeRecord || latestRecord
-  const totalNetToday = useMemo(
-    () => selectedRecords.reduce((sum, r) => sum + r.netMinutes, 0),
+  const completedRecords = useMemo(
+    () => selectedRecords.filter(item => Boolean(item.punchOutAt)),
     [selectedRecords]
   )
+  const completedNetToday = useMemo(
+    () => completedRecords.reduce((sum, r) => sum + r.netMinutes, 0),
+    [completedRecords]
+  )
+  const activeBreakMinutes = useMemo(() => {
+    if (!activeRecord) return 0
+    const ongoing = activeRecord.breaks?.find(b => b.breakEndAt === null)
+    return ongoing ? Math.max(0, Math.floor((now - ongoing.breakStartAt) / 60000)) : 0
+  }, [activeRecord, now])
+
   const totalBreakToday = useMemo(
-    () => selectedRecords.reduce((sum, r) => sum + r.breakMinutes, 0),
-    [selectedRecords]
+    () => selectedRecords.reduce((sum, r) => sum + r.breakMinutes, 0) + activeBreakMinutes,
+    [selectedRecords, activeBreakMinutes]
   )
 
   const hoursUnit = t("common.hours")
@@ -158,6 +173,14 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
   const statusChip = (item?: AttendanceRecord) => {
     if (!item) {
       return <span className="chip bg-[rgba(255,246,230,0.02)] text-[#8d8275]">{t("kiosk.status.notStarted")}</span>
+    }
+    if (item.status === "absent") {
+      return (
+        <span className="chip border-rose-500/30 bg-rose-500/10 text-rose-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+          {t("attendance.absent")}
+        </span>
+      )
     }
     if (item.status === "on_break") {
       return (
@@ -357,9 +380,7 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
                     label: activeRecord ? t("kiosk.liveTimer") : t("attendance.netHours"),
                     value: selectedRecords.length > 0
                       ? formatDuration(
-                          activeRecord
-                            ? (totalNetToday + liveMinutes(activeRecord, now))
-                            : totalNetToday,
+                          completedNetToday + (activeRecord ? liveMinutes(activeRecord, now) : 0),
                           hoursUnit,
                           minutesUnit
                         )

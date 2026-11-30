@@ -73,7 +73,11 @@ function mapBreak(row) {
 function mapAttendance(row, breaks = [], now = Date.now()) {
   const punchInAt = row.punch_in_at === null ? null : Number(row.punch_in_at)
   const punchOutAt = row.punch_out_at === null ? null : Number(row.punch_out_at)
-  const breakMinutes = Number(row.break_minutes ?? 0)
+  let breakMinutes = Number(row.break_minutes ?? 0)
+  const activeBreak = breaks.find(b => b.breakEndAt === null)
+  if (activeBreak && punchOutAt === null) {
+    breakMinutes += Math.max(0, time.minutesBetween(activeBreak.breakStartAt, now))
+  }
   const netMinutes = punchOutAt === null
     ? time.netWorkedMinutes({ punchInAt, punchOutAt: null, breakMinutes }, now)
     : Number(row.net_minutes ?? 0)
@@ -745,7 +749,9 @@ function correctAttendance(recordId, patch = {}, actor) {
       })
       : 0
 
-    db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
+    if (patch.breakMinutes !== undefined && Number(patch.breakMinutes) !== Number(existing.break_minutes)) {
+      db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
+    }
     db.prepare(`
       UPDATE attendance_records
       SET punch_in_at = ?, punch_out_at = ?, break_minutes = ?, net_minutes = ?, status = ?, notes = ?,
@@ -878,7 +884,7 @@ function absenceSummary({
     activeEmployees: toCount(activeEmployees),
     workingDays: toCount(workingDays),
     workDaysPerWeek: toCount(workDaysPerWeek),
-    hasData: expected > 0 && present + leave > 0
+    hasData: expected > 0
   }
 }
 
@@ -967,7 +973,7 @@ function dashboardInsights({ today = time.localDateKey(), months = 6 } = {}) {
     db
       .prepare(
         `
-        SELECT substr(p.period_start, 1, 7) AS month_key, SUM(p.net_amount_minor) AS net_amount_minor
+        SELECT substr(COALESCE(NULLIF(p.payment_date, ''), p.period_start), 1, 7) AS month_key, SUM(p.net_amount_minor) AS net_amount_minor
         FROM payslips p
         WHERE p.period_start >= ? AND p.period_start <= ?
         GROUP BY month_key

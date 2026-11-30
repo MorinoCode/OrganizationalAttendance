@@ -99,6 +99,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<Payslip | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState<{ id: string; written: number; total: number } | null>(null)
@@ -178,7 +179,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
     if (archivePage > archivePages) setArchivePage(archivePages)
   }, [archivePage, archivePages])
 
-  const selectedPayslip = payslips.find(slip => slip.id === selectedId) ?? null
+  const selectedPayslip = filteredPayslips.find(slip => slip.id === selectedId) ?? null
 
   const recalculate = useCallback(
     async (employeeId: string, fromDate: string, toDate: string) => {
@@ -318,7 +319,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
   }
 
   const handleDelete = async () => {
-    if (!deleting) return
+    if (!deleting || deletingBusy) return
+    setDeletingBusy(true)
     try {
       await api.payslips.remove(deleting.id)
       setDeleting(null)
@@ -327,22 +329,28 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
     } catch (caught) {
       setDeleting(null)
       handleError(caught)
+    } finally {
+      setDeletingBusy(false)
     }
   }
 
   const handlePrint = async (slip?: Payslip) => {
+    const target = slip || selectedPayslip
+    if (target) setSelectedId(target.id)
     if (!isDesktopRuntime()) {
       window.print()
       return
     }
     try {
-      await api.print.payslip(slip ? { payslipId: slip.id, payslipNumber: slip.number } : {})
+      await api.print.payslip(target ? { payslipId: target.id, payslipNumber: target.number } : {})
     } catch (caught) {
       handleError(caught)
     }
   }
 
-  const handleSavePdf = async () => {
+  const handleSavePdf = async (slip?: Payslip) => {
+    const target = slip || selectedPayslip
+    if (target) setSelectedId(target.id)
     if (!isDesktopRuntime()) {
       window.print()
       return
@@ -350,7 +358,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
     try {
       const result = await api.print.payslipPdf()
       if (!result.canceled && result.filePath) {
-        setFeedback({ tone: "success", message: t("settings.savedBackupTo", { path: result.filePath }) })
+        setFeedback({ tone: "success", message: t("payroll.pdfSaved", { path: result.filePath }) })
       }
     } catch (caught) {
       handleError(caught)
@@ -642,7 +650,10 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setPreviewPayslip(slip)}
+                          onClick={() => {
+                            setSelectedId(slip.id)
+                            setPreviewPayslip(slip)
+                          }}
                           title={t("payroll.preview.openPreview")}
                           aria-label={t("payroll.preview.openPreview")}
                           className="grid h-7 w-7 place-items-center rounded-md border border-[color:var(--line)] bg-[rgba(255,246,230,0.03)] text-[#9d9182] transition-colors hover:bg-[rgba(255,246,230,0.08)] hover:text-[#e6c98a]"
@@ -1182,6 +1193,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
 
       <ConfirmDialog
         isOpen={Boolean(deleting)}
+        busy={deletingBusy}
         title={t("payroll.deletePayslip")}
         message={`${deleting?.number ?? ""} — ${deleting?.employeeName ?? ""}. ${t("payroll.confirmDeletePayslip")}`}
         confirmLabel={t("common.delete")}
@@ -1196,7 +1208,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
         isOpen={previewPayslip !== null}
         onClose={() => setPreviewPayslip(null)}
         onPrint={() => void handlePrint(previewPayslip ?? undefined)}
-        onSavePdf={() => void handleSavePdf()}
+        onSavePdf={() => void handleSavePdf(previewPayslip ?? undefined)}
         onSendWhatsApp={slip => handleSendWhatsAppForSlip(slip)}
       />
 

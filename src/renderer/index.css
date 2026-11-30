@@ -351,6 +351,18 @@
     color: #1c1917 !important;
   }
 
+  .custom-scrollbar,
+  .panel,
+  [role="dialog"] {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .fixed.inset-0 {
+    position: static !important;
+    background: transparent !important;
+  }
+
   .no-print {
     display: none !important;
   }

@@ -98,6 +98,8 @@
     "totalHoursWorked": "ساعات کار امروز"
   },
   "employees": {
+    "employee": "کارمند",
+    "noSearchResults": "کارمندی با این مشخصات یافت نشد.",
     "addEmployee": "افزودن کارمند",
     "editEmployee": "ویرایش کارمند",
     "name": "نام و نام خانوادگی",
@@ -163,6 +165,9 @@
     "earlyLeaveShort": "خروج زودتر {{minutes}} د"
   },
   "payroll": {
+    "exportPdf": "خروجی PDF",
+    "currency": "واحد پول",
+    "pdfSaved": "فایل PDF در مسیر {{path}} ذخیره شد",
     "title": "فیش‌های حقوق",
     "generatePayslip": "صدور فیش حقوق",
     "editPayslip": "ویرایش فیش حقوق",
@@ -359,6 +364,7 @@
     "status": "وضعیت",
     "loading": "در حال بارگذاری...",
     "retry": "تلاش دوباره",
+    "refresh": "بروزرسانی",
     "yes": "بله",
     "no": "خیر",
     "optional": "اختیاری",

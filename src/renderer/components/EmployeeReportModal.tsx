@@ -82,8 +82,9 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
 
   if (!isOpen || !employee) return null
 
-  const totalMinutes = records.reduce((total, record) => total + record.netMinutes, 0)
-  const totalBreaks = records.reduce((total, record) => total + record.breakMinutes, 0)
+  const workedDays = new Set(records.filter(r => r.status !== "absent" && r.punchInAt !== null).map(r => r.recordDate)).size
+  const totalMinutes = records.filter(r => r.status !== "absent").reduce((total, record) => total + record.netMinutes, 0)
+  const totalBreaks = records.filter(r => r.status !== "absent").reduce((total, record) => total + record.breakMinutes, 0)
 
   const handleExport = async () => {
     try {
@@ -193,7 +194,7 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
         <div className="mt-5 grid grid-cols-3 gap-4">
           <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
             <span className="mb-1 block text-xs text-slate-400">{t("payroll.workedDays")}</span>
-            <span className="font-mono text-2xl font-bold text-blue-400">{records.length}</span>
+            <span className="font-mono text-2xl font-bold text-blue-400">{workedDays}</span>
           </div>
           <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
             <span className="mb-1 block text-xs text-slate-400">{t("attendance.netHours")}</span>
@@ -256,7 +257,13 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
                           {formatDuration(record.netMinutes, t("common.hours"), t("common.minutes"))}
                         </td>
                         <td className="p-3">
-                          {record.status === "completed" ? t("kiosk.status.completed") : t("kiosk.status.working")}
+                          {record.status === "completed"
+                            ? t("kiosk.status.completed")
+                            : record.status === "absent"
+                              ? t("attendance.absent")
+                              : record.status === "on_break"
+                                ? t("kiosk.status.onBreak")
+                                : t("kiosk.status.working")}
                         </td>
                       </tr>
                     ))

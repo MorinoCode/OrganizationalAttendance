@@ -45,7 +45,7 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(6,5,4,0.85)] p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(6,5,4,0.85)] p-4 backdrop-blur-md no-print"
       onClick={e => {
         if (e.target === e.currentTarget) onClose()
       }}

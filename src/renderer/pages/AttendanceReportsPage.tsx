@@ -35,6 +35,7 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<AttendanceRecord | null>(null)
   const [deleting, setDeleting] = useState<AttendanceRecord | null>(null)
+  const [deletingBusy, setDeletingBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
@@ -152,17 +153,25 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
     try {
       const rows = await api.attendance.list({ employeeId: employeeId || undefined, fromDate, toDate })
       setPrintRecords(rows)
-      await new Promise(resolve => window.setTimeout(resolve, 60))
+      await new Promise(resolve => window.setTimeout(resolve, 100))
+      let cleaned = false
+      const cleanup = () => {
+        if (cleaned) return
+        cleaned = true
+        setPrintRecords(null)
+        window.removeEventListener("afterprint", cleanup)
+      }
+      window.addEventListener("afterprint", cleanup)
+      window.setTimeout(cleanup, 5000)
       window.print()
     } catch (caught) {
       handleError(caught)
-    } finally {
-      window.setTimeout(() => setPrintRecords(null), 300)
     }
   }
 
   const handleDelete = async () => {
-    if (!deleting) return
+    if (!deleting || deletingBusy) return
+    setDeletingBusy(true)
     try {
       await api.attendance.remove(deleting.id)
       setDeleting(null)
@@ -174,6 +183,8 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
     } catch (caught) {
       setDeleting(null)
       handleError(caught)
+    } finally {
+      setDeletingBusy(false)
     }
   }
 
@@ -478,6 +489,7 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
 
       <ConfirmDialog
         isOpen={Boolean(deleting)}
+        busy={deletingBusy}
         title={t("attendance.deleteRecord")}
         message={`${deleting?.employeeName ?? ""} — ${deleting?.recordDate ?? ""}. ${t("attendance.confirmDeleteRecord")}`}
         confirmLabel={t("common.delete")}
