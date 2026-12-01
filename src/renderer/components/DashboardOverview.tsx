@@ -19,8 +19,9 @@ import {
 
 import { api } from "../services/api"
 import { errorKey, isApiError } from "../services/errors"
-import { addDays, formatDate, formatDuration, minutesToHours, monthStartKey, todayKey } from "../services/date"
+import { formatDate, formatDuration, LOCALES, minutesToHours, monthStartKey, todayKey } from "../services/date"
 import { formatMoney } from "../services/money"
+import { isOpenShift, todayNetMinutes } from "../services/liveAttendance"
 import { AttendanceRecord, CompanySettings, DashboardInsights, Employee, Language } from "../types"
 import { cleanPhoneNumber } from "../utils/whatsapp"
 import { FeedbackBanner } from "./FeedbackBanner"
@@ -41,7 +42,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   const [employees, setEmployees] = useState<Employee[]>([])
   const [todayRecords, setTodayRecords] = useState<AttendanceRecord[]>([])
-  const [pastOpenRecords, setPastOpenRecords] = useState<AttendanceRecord[]>([])
   const [insights, setInsights] = useState<DashboardInsights | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -49,17 +49,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const loadData = useCallback(async () => {
     setLoading(true)
     setError(null)
-    const today = todayKey()
     try {
-      const [empList, todayList, pastList, insightData] = await Promise.all([
+      const [empList, todayList, insightData] = await Promise.all([
         api.employees.list(true),
         api.attendance.today(),
-        api.attendance.list({ fromDate: addDays(today, -365), toDate: addDays(today, -1) }),
         api.reports.dashboardInsights(6)
       ])
       setEmployees(empList)
       setTodayRecords(todayList)
-      setPastOpenRecords(pastList.filter(record => record.punchOutAt === null))
       setInsights(insightData)
     } catch (caught) {
       if (isApiError(caught) && caught.code === "unauthorized") {
@@ -79,6 +76,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     }, 60000)
     return () => clearInterval(timer)
   }, [loadData])
+
+  const pastOpenRecords = useMemo(
+    () => (insights?.openShifts ?? []).filter(isOpenShift),
+    [insights]
+  )
 
   const activeEmployees = useMemo(
     () => employees.filter(employee => employee.isActive),
@@ -102,7 +104,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const monthLabel = useCallback(
     (monthKey: string) => {
       const [year, month] = monthKey.split("-").map(Number)
-      return new Date(year, month - 1, 1).toLocaleDateString(lang === "fa" ? "fa-IR" : lang === "ar" ? "ar-KW" : "en-US", {
+      return new Date(year, month - 1, 1).toLocaleDateString(LOCALES[lang], {
         month: "short"
       })
     },
@@ -164,10 +166,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   const statCells = useMemo(() => {
     const totalEmployees = employees.filter(employee => employee.isActive).length
-    const working = todayRecords.filter(record => record.status === "present").length
-    const onBreak = todayRecords.filter(record => record.status === "on_break").length
-    const completed = todayRecords.filter(record => record.status === "completed").length
-    const totalMinutes = todayRecords.reduce((total, record) => total + record.netMinutes, 0)
+    const uniqueStatusCount = (status: AttendanceRecord["status"]) =>
+      new Set(todayRecords.filter(record => record.status === status).map(record => record.employeeId)).size
+    // "Present today" means everyone who attended at all; breaks and finished
+    // shifts are subsets shown in the next cards. Count employees, not records,
+    // so split shifts cannot exceed the headcount.
+    const attended = new Set(
+      todayRecords.filter(record => record.status !== "absent").map(record => record.employeeId)
+    ).size
+    const onBreak = uniqueStatusCount("on_break")
+    const completed = uniqueStatusCount("completed")
+    const totalMinutes = todayNetMinutes(todayRecords, Date.now())
     const formattedHours = formatDuration(totalMinutes, t("common.hours"), t("common.minutes"))
 
     return [
@@ -180,7 +189,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       },
       {
         label: t("stats.activeToday"),
-        value: working,
+        value: attended,
         tone: "text-[#78dcbc]",
         icon: <Clock className="h-3.5 w-3.5" aria-hidden />,
         accent: "text-[#46c39f]"
@@ -341,7 +350,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   {t("dashboard.alerts.unclosedPastShifts")}
                 </h3>
                 <p className="text-[0.68rem] text-[#8d8275]">
-                  {pastOpenRecords.length} {t("admin.attendance")}
+                  {t("dashboard.alerts.openShiftsCount", { count: pastOpenRecords.length })}
                 </p>
               </div>
             </div>
@@ -641,7 +650,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               data-rate={absence.rate}
               data-expected-days={absence.expectedDays}
               data-present-days={absence.presentDays}
-              data-leave-days={absence.leaveDays}
               data-absent-days={absence.absentDays}
               data-working-days={absence.workingDays}
               data-active-employees={absence.activeEmployees}
@@ -662,10 +670,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <div>
                   <dt className="text-[#8d8275]">{t("dashboard.analytics.daysPresent")}</dt>
                   <dd className="font-mono font-semibold text-[#78dcbc]">{absence.presentDays}</dd>
-                </div>
-                <div>
-                  <dt className="text-[#8d8275]">{t("dashboard.analytics.daysLeave")}</dt>
-                  <dd className="font-mono font-semibold text-[#e6c98a]">{absence.leaveDays}</dd>
                 </div>
                 <div>
                   <dt className="text-[#8d8275]">{t("dashboard.analytics.daysAbsent")}</dt>

@@ -20,9 +20,10 @@ process.on("unhandledRejection", reason => {
   console.error("[main] unhandledRejection:", reason)
 })
 
-const { initDatabase, closeDatabase, getDatabasePath } = require("./db/index.cjs")
+const { initDatabase, closeDatabase, getDatabasePath, getDb } = require("./db/index.cjs")
 const { registerIpcHandlers, cancelActiveExports, discardActiveExports } = require("./ipc.cjs")
 const exportJournal = require("./exportJournal.cjs")
+const punchPhotos = require("./punchPhotos.cjs")
 const { initUpdater } = require("./updater.cjs")
 const backupScheduler = require("./backupScheduler.cjs")
 const { toErrorPayload } = require("./lib/errors.cjs")
@@ -32,6 +33,9 @@ const devServerUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173"
 const RENDERER_ENTRY = path.join(__dirname, "..", "..", "dist", "index.html")
 
 let mainWindow = null
+let photoPruneTimer = null
+
+const PHOTO_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000
 
 function applySecurityPolicies() {
   app.on("web-contents-created", (_event, contents) => {
@@ -134,7 +138,29 @@ if (!gotSingleInstanceLock) {
       return
     }
 
-    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === "media")
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+      const videoOnly = !details?.mediaTypes || details.mediaTypes.every(type => type === "video")
+      callback(permission === "media" && videoOnly)
+    })
+
+    const runPhotoPrune = () => {
+      try {
+        const result = punchPhotos.pruneExpiredPhotos({
+          userDataPath: app.getPath("userData"),
+          db: getDb()
+        })
+        if (result.removedFiles > 0 || result.removedDbRefs > 0) {
+          console.log(`[punch-photos] pruned ${result.removedFiles} file(s), ${result.removedDbRefs} record(s)`)
+        }
+      } catch (error) {
+        console.error("[punch-photos] prune failed:", error?.message ?? error)
+      }
+    }
+
+    runPhotoPrune()
+    photoPruneTimer = setInterval(runPhotoPrune, PHOTO_PRUNE_INTERVAL_MS)
+    if (typeof photoPruneTimer.unref === "function") photoPruneTimer.unref()
 
     try {
       exportJournal.sweep(app.getPath("userData"))
@@ -158,6 +184,10 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on("will-quit", () => {
+    if (photoPruneTimer) {
+      clearInterval(photoPruneTimer)
+      photoPruneTimer = null
+    }
     discardActiveExports()
     backupScheduler.stop()
     closeDatabase()

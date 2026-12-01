@@ -5,9 +5,12 @@ import { AlertTriangle, X } from "lucide-react"
 
 import { api } from "../services/api"
 import { errorKey, isApiError } from "../services/errors"
-import { fromDateTimeLocalValue, toDateTimeLocalValue } from "../services/date"
+import { buildAttendanceCorrectionPayload } from "../services/correction"
+import { formatDate, fromDateTimeLocalValue, toDateTimeLocalValue } from "../services/date"
 import { AttendanceRecord } from "../types"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 import { FeedbackBanner } from "./FeedbackBanner"
+import { LocalizedDateTimeInput } from "./LocalizedTemporalInput"
 
 interface AttendanceCorrectionModalProps {
   record: AttendanceRecord | null
@@ -22,19 +25,23 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
   onSaved,
   onSessionEnded
 }) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const lang = ((i18n.language || "ar").startsWith("en") ? "en" : (i18n.language || "ar").startsWith("fa") ? "fa" : "ar") as "ar" | "en" | "fa"
   const [punchIn, setPunchIn] = useState("")
   const [punchOut, setPunchOut] = useState("")
   const [breakMinutes, setBreakMinutes] = useState("0")
+  const [initialBreakMinutes, setInitialBreakMinutes] = useState(0)
   const [notes, setNotes] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(record))
 
   useEffect(() => {
     if (!record) return
     setPunchIn(toDateTimeLocalValue(record.punchInAt))
     setPunchOut(toDateTimeLocalValue(record.punchOutAt))
     setBreakMinutes(String(record.breakMinutes))
+    setInitialBreakMinutes(record.breakMinutes)
     setNotes(record.notes)
     setError(null)
   }, [record])
@@ -55,12 +62,16 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
     setBusy(true)
     setError(null)
     try {
-      await api.attendance.correct(record.id, {
-        punchInAt: fromDateTimeLocalValue(punchIn),
-        punchOutAt: fromDateTimeLocalValue(punchOut),
-        breakMinutes: Number(breakMinutes) || 0,
-        notes
-      })
+      await api.attendance.correct(
+        record.id,
+        buildAttendanceCorrectionPayload({
+          punchInAt: fromDateTimeLocalValue(punchIn),
+          punchOutAt: fromDateTimeLocalValue(punchOut),
+          breakMinutes: Number(breakMinutes) || 0,
+          initialBreakMinutes,
+          notes
+        })
+      )
       onSaved()
       onClose()
     } catch (caught) {
@@ -83,10 +94,12 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
       className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(6,5,4,0.74)] p-4 backdrop-blur-sm"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="correction-title"
-        className="panel w-full max-w-lg p-6"
+        tabIndex={-1}
+        className="custom-scrollbar panel max-h-[92vh] w-full max-w-lg overflow-y-auto p-6"
       >
         <div className="flex items-start justify-between gap-4 border-b border-[color:var(--line)] pb-4">
           <div className="flex items-center gap-3">
@@ -98,7 +111,7 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
                 {t("attendance.correctTitle")}
               </h3>
               <p className="text-xs text-slate-400">
-                {record.employeeName} • {record.recordDate}
+                {record.employeeName} • {formatDate(record.recordDate, lang)}
               </p>
             </div>
           </div>
@@ -118,11 +131,11 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
               <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="correction-in">
                 {t("attendance.punchInTime")}
               </label>
-              <input
+              <LocalizedDateTimeInput
                 id="correction-in"
-                type="datetime-local"
                 value={punchIn}
-                onChange={event => setPunchIn(event.target.value)}
+                lang={lang}
+                onChange={setPunchIn}
                 className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-3 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
               />
             </div>
@@ -130,11 +143,11 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
               <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="correction-out">
                 {t("attendance.punchOutTime")}
               </label>
-              <input
+              <LocalizedDateTimeInput
                 id="correction-out"
-                type="datetime-local"
                 value={punchOut}
-                onChange={event => setPunchOut(event.target.value)}
+                lang={lang}
+                onChange={setPunchOut}
                 className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-3 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
               />
             </div>
@@ -175,7 +188,7 @@ export const AttendanceCorrectionModal: React.FC<AttendanceCorrectionModalProps>
             {t("attendance.correctHint")}
           </p>
 
-          {error && <FeedbackBanner tone="error" message={error} onClose={() => setError(null)} />}
+          {error && <FeedbackBanner tone="error" message={error} onClose={() => setError(null)} inline />}
 
           <div className="flex gap-2.5 border-t border-[color:var(--line)] pt-4">
             <button type="button" onClick={onClose} className="btn btn-ghost flex-1">

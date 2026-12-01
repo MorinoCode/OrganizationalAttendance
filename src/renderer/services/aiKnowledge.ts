@@ -3,7 +3,7 @@ import { Language } from "../types"
 export interface KnowledgeItem {
   id: string
   keywords: string[]
-  category: "attendance" | "payroll" | "excel" | "security" | "settings" | "leaves" | "employees"
+  category: "attendance" | "payroll" | "excel" | "security" | "settings" | "employees"
   fa: {
     question: string
     answer: string
@@ -71,32 +71,15 @@ export const KNOWLEDGE_BASE: KnowledgeItem[] = [
     ],
     fa: {
       question: "چگونه می‌توان سوابق تردد پرسنل را اصلاح یا ویرایش کرد؟",
-      answer: "مدیر سیستم در پنل مدیریت می‌تواند هر رکورد تردد را در صورت لزوم اصلاح کند:\n\n۱. در تب «حضور و گزارش‌ها»، بر روی دکمه ویرایش (آیکون مداد) کنار رکورد مورد نظر کلیک کنید.\n۲. پنجره اصلاح تردد باز می‌شود که به شما امکان می‌دهد ساعت ورود، ساعت خروج و مدت دقایق استراحت را تغییر دهید یا وضعیت رکورد را دستی به پایان‌یافته تبدیل کنید.\n۳. تمامی اصلاحات به صورت شفاف در دفترچه رخدادهای سیستم (Audit Logs) ثبت می‌شوند."
+      answer: "مدیر سیستم در پنل مدیریت می‌تواند هر رکورد تردد را در صورت لزوم اصلاح کند:\n\n۱. در تب «حضور و گزارش‌ها»، بر روی دکمه ویرایش (آیکون مداد) کنار رکورد مورد نظر کلیک کنید.\n۲. پنجره اصلاح تردد باز می‌شود که به شما امکان می‌دهد ساعت ورود، ساعت خروج و مدت دقایق استراحت را تغییر دهید یا وضعیت رکورد را دستی به پایان‌یافته تبدیل کنید.\n۳. تغییرات در همان سابقهٔ حضور ذخیره می‌شود و بلافاصله در گزارش‌ها قابل بررسی است."
     },
     ar: {
       question: "كيف يمكن للمدير تعديل أو تصحيح سجلات الحضور والانصراف؟",
-      answer: "يمكن للمدير من لوحة الإدارة تعديل أي سجل دوام عند الحاجة:\n\n١. من شاشة «الحضور والتقارير»، اضغط على أيقونة التعديل (القلم) بجانب السجل المراد تصحيحه.\n٢. تفتح نافذة تعديل الحضور لتغيير وقت الدخول، وقت الخروج، ودقائق الاستراحة، أو تحويل الحالة إلى مكتملة.\n٣. تُسجل كافة التعديلات في سجل التدقيق الأمني (Audit Logs) لضمان الشفافية والموثوقية."
+      answer: "يمكن للمدير من لوحة الإدارة تعديل أي سجل دوام عند الحاجة:\n\n١. من شاشة «الحضور والتقارير»، اضغط على أيقونة التعديل (القلم) بجانب السجل المراد تصحيحه.\n٢. تفتح نافذة تعديل الحضور لتغيير وقت الدخول، وقت الخروج، ودقائق الاستراحة، أو تحويل الحالة إلى مكتملة.\n٣. يُحفظ التعديل في سجل الحضور نفسه ويظهر مباشرة في التقارير."
     },
     en: {
       question: "How can managers edit or correct attendance records?",
-      answer: "Administrators can correct any attendance record directly from the Admin Dashboard:\n\n1. In the 'Attendance & Reports' tab, click the edit (pencil) icon next to the record.\n2. The correction modal allows adjusting punch-in time, punch-out time, break duration, or marking the record completed.\n3. All manual adjustments are automatically tracked inside the tamper-resistant Audit Logs for transparency."
-    }
-  },
-  {
-    id: "leave_management",
-    category: "leaves",
-    keywords: ["مرخصی", "استعلاجی", "بدون حقوق", "با حقوق", "کسر مرخصی", "إجازة", "إجازات", "مرضية", "بدون راتب", "مدفوعة", "leave", "leaves", "sick leave", "unpaid leave", "paid leave"],
-    fa: {
-      question: "ثبت و مدیریت مرخصی‌ها و تاثیر مرخصی بدون حقوق بر دستمزد چگونه است؟",
-      answer: "مدیریت مرخصی‌ها از تب اختصاصی «مرخصی‌ها» در پنل مدیریت انجام می‌شود:\n\n• **انواع مرخصی:** امکان ثبت مرخصی باحقوق (Paid)، بدون حقوق (Unpaid) و استعلاجی (Sick) وجود دارد.\n• **تعیین بازه زمانی:** تاریخ شروع و پایان به همراه تعداد روزها و توضیحات ثبت می‌شود.\n• **تاثیر بر حقوق:** روزهای مرخصی بدون حقوق در دوره کاری به طور خودکار شناسایی شده و در محاسبه فیش حقوقی از دستمزد کسر می‌گردد، در حالی که مرخصی باحقوق باعث کسر حقوق نمی‌شود."
-    },
-    ar: {
-      question: "كيف تتم إدارة الإجازات وما أثر الإجازة بدون راتب على الأجر؟",
-      answer: "تتم إدارة الإجازات عبر تبويب «الإجازات» في لوحة الإدارة:\n\n• **أنواع الإجازات:** تشمل الإجازة مدفوعة الأجر، الإجازة بدون راتب، والإجازة المرضية.\n• **تحديد الفترة:** يتم تسجيل تاريخ البدء والانتهاء وعدد الأيام مع إمكانية إضافة الملاحظات.\n• **التأثير على الراتب:** تُحتسب أيام الإجازة بدون راتب تلقائياً وتُخصم قيمتها من قسيمة الراتب، بينما تحتفظ الإجازة المدفوعة بكامل مستحقات الموظف."
-    },
-    en: {
-      question: "How are employee leaves managed and how does unpaid leave affect payroll?",
-      answer: "Leaves are administered through the 'Leaves' section in the Admin Dashboard:\n\n• **Leave Types:** Supports Paid leave, Unpaid leave, and Sick leave.\n• **Date Ranges:** Records start date, end date, total days, and optional notes.\n• **Payroll Impact:** Unpaid leave days occurring within a pay period are automatically factored into the payroll engine and deducted from gross earnings, whereas paid leaves do not penalize salary."
+      answer: "Administrators can correct any attendance record directly from the Admin Dashboard:\n\n1. In the 'Attendance & Reports' tab, click the edit (pencil) icon next to the record.\n2. The correction modal allows adjusting punch-in time, punch-out time, break duration, or marking the record completed.\n3. The correction is saved on that attendance record and appears in reports immediately."
     }
   },
   {
@@ -173,15 +156,15 @@ export const KNOWLEDGE_BASE: KnowledgeItem[] = [
     keywords: ["کارمند", "افزودن کارمند", "قرارداد", "حذف کارمند", "غیرفعال", "موظف", "إضافة موظف", "عقد", "حذف موظف", "تعطيل", "employee", "add employee", "delete employee", "deactivate"],
     fa: {
       question: "نحوه تعریف کارمندان، نوع قرارداد و قانون عدم حذف کارمند دارای سابقه چیست؟",
-      answer: "مدیریت پرسنل از صفحه «کارمندان» انجام می‌شود:\n\n• **انواع قرارداد دستمزد:** ماهانه ثابت (Monthly)، روزانه (Daily) و ساعتی (Hourly).\n• **کد کارمندی و بخش:** تخصیص کد یکتا و دپارتمان کاری برای تفکیک گزارش‌ها.\n• **فعال یا غیرفعال‌سازی:** به جای حذف، می‌توانید کارمند را غیرفعال کنید تا در کیوسک تردد نشان داده نشود اما سوابقش حفظ شود.\n• **حفاظت دیتابیس:** سیستم به دلایل حسابداری اجازه حذف پرسنلی که سابقه تردد، فیش یا مرخصی دارند را نمی‌دهد."
+      answer: "مدیریت پرسنل از صفحه «کارمندان» انجام می‌شود:\n\n• **انواع قرارداد دستمزد:** ماهانه ثابت (Monthly)، روزانه (Daily) و ساعتی (Hourly).\n• **کد کارمندی و بخش:** تخصیص کد یکتا و دپارتمان کاری برای تفکیک گزارش‌ها.\n• **فعال یا غیرفعال‌سازی:** به جای حذف، می‌توانید کارمند را غیرفعال کنید تا در کیوسک تردد نشان داده نشود اما سوابقش حفظ شود.\n• **حفاظت دیتابیس:** سیستم به دلایل حسابداری اجازه حذف پرسنلی که سابقه تردد یا فیش حقوقی دارند را نمی‌دهد."
     },
     ar: {
       question: "كيف يتم تعريف الموظفين وأنواع العقود وما هي شروط حذف الموظف؟",
-      answer: "تتم إدارة الكادر الوظيفي من شاشة «الموظفون»:\n\n• **أنواع العقود المالية:** راتب شهري ثابت، أجر يومي، أو أجر بالساعة.\n• **الرمز الوظيفي والقسم:** تعيين كود مميز وقسم عمل لكل موظف لتنظيم السجلات.\n• **التعطيل بدلاً من الحذف:** يمكن إيقاف تفعيل الموظف لمنعه من تسجيل الدوام في الكشك مع الحفاظ الكامل على أرشيفه المالي.\n• **حماية البيانات التاريخية:** يمنع النظام حذف أي موظف ارتبطت به سجلات حضور، قسائم رواتب، أو إجازات سابقة لحماية الدفاتر المحاسبية."
+      answer: "تتم إدارة الكادر الوظيفي من شاشة «الموظفون»:\n\n• **أنواع العقود المالية:** راتب شهري ثابت، أجر يومي، أو أجر بالساعة.\n• **الرمز الوظيفي والقسم:** تعيين كود مميز وقسم عمل لكل موظف لتنظيم السجلات.\n• **التعطيل بدلاً من الحذف:** يمكن إيقاف تفعيل الموظف لمنعه من تسجيل الدوام في الكشك مع الحفاظ الكامل على أرشيفه المالي.\n• **حماية البيانات التاريخية:** يمنع النظام حذف أي موظف ارتبطت به سجلات حضور أو قسائم رواتب سابقة لحماية الدفاتر المحاسبية."
     },
     en: {
       question: "How are employees created, what are contract types, and why can't employees with history be deleted?",
-      answer: "Employee records are managed from the 'Employees' tab:\n\n• **Contract Types:** Monthly fixed, Daily rate, or Hourly rate.\n• **Employee Code & Department:** Assign unique identifiers and department tags for targeted reporting.\n• **Deactivation:** Inactive employees are hidden from the Kiosk punch list while keeping their complete audit trail intact.\n• **Deletion Protection:** Strict database rules prohibit deleting employees with existing attendance, payroll, or leave history to preserve audit integrity."
+      answer: "Employee records are managed from the 'Employees' tab:\n\n• **Contract Types:** Monthly fixed, Daily rate, or Hourly rate.\n• **Employee Code & Department:** Assign unique identifiers and department tags for targeted reporting.\n• **Deactivation:** Inactive employees are hidden from the Kiosk punch list while keeping their complete audit trail intact.\n• **Deletion Protection:** Strict database rules prohibit deleting employees with existing attendance or payroll history to preserve audit integrity."
     }
   },
   {
@@ -190,15 +173,15 @@ export const KNOWLEDGE_BASE: KnowledgeItem[] = [
     keywords: ["امنیت", "افلاین", "آفلاین", "دیتابیس", "پشتیبان", "بکاپ", "بازیابی", "أمان", "محلي", "قاعدة بيانات", "نسخ احتياطي", "استعادة", "offline", "security", "backup", "restore", "database"],
     fa: {
       question: "امنیت داده‌ها، حالت آفلاین و پشتیبان‌گیری خودکار و دستی چگونه عمل می‌کند؟",
-      answer: "این پلتفرم با رویکرد Local-First و بالاترین درجه امنیت مهندسی شده است:\n\n• **۱۰۰٪ آفلاین:** پایگاه داده محلی SQLite روی کامپیوتر شما مستقر است و هیچ داده‌ای در فضای ابری به اشتراک گذاشته نمی‌شود.\n• **پشتیبان‌گیری خودکار:** سیستم در زمان شروع و به طور روزانه در پوشه Documents نسخه پشتیبان مطمئن تهیه و فایل‌های قدیمی را پاکسازی می‌کند.\n• **پشتیبان‌گیری دستی و بازیابی:** در تب تنظیمات می‌توانید در هر لحظه بکاپ را روی فلش‌مموری ذخیره کرده یا فایل پشتیبان را بازگردانی نمایید."
+      answer: "داده‌های این برنامه به‌صورت محلی در SQLite روی همان کامپیوتر نگهداری می‌شوند:\n\n• **دادهٔ محلی:** فایل پایگاه داده در پوشهٔ دادهٔ برنامه قرار دارد و در فضای ابری ذخیره نمی‌شود.\n• **پشتیبان‌گیری خودکار:** در پوشهٔ «backups» کنار پایگاه داده، بر اساس تغییرات و زمان‌بندی، نسخهٔ پشتیبان تهیه می‌شود و ۳۰ نسخهٔ آخر نگهداری می‌شود.\n• **پشتیبان‌گیری دستی و بازیابی:** در تب تنظیمات می‌توانید بکاپ را روی حافظهٔ خارجی ذخیره یا فایل پشتیبان را بازگردانی کنید.\n• **اینترنت:** ارسال فیش از طریق واتساپ و بررسی به‌روزرسانی برنامه به اینترنت نیاز دارند."
     },
     ar: {
       question: "ما هي معايير الأمان والعمل بدون إنترنت والنسخ الاحتياطي التلقائي واليدوي؟",
-      answer: "صُممت المنظومة محلياً بالكامل (Local-First) لحماية سرية منشأتك:\n\n• **محلي ١٠٠٪ دون إنترنت:** تُحفظ كافة السجلات في قاعدة بيانات SQLite محلية بجهازك دون أي اتصال بسحابة خارجية.\n• **النسخ التلقائي المنظم:** ينشئ البرنامج نسخاً احتياطية دورية في مجلد المستندات ويحتفظ بأحدث النسخ تلقائياً.\n• **التصدير والاستعادة:** يمكنك أخذ نسخة احتياطية فورية على قرص خارجي أو استرجاع بياناتك بنقرة زر من الإعدادات."
+      answer: "تُحفظ بيانات البرنامج محلياً في قاعدة SQLite على جهازك:\n\n• **بيانات محلية:** ملف قاعدة البيانات موجود في مجلد بيانات البرنامج ولا يُرفع إلى سحابة.\n• **النسخ التلقائي:** تُنشأ النسخ في مجلد «backups» بجانب قاعدة البيانات وفق التغييرات والجدولة، مع الاحتفاظ بآخر ٣٠ نسخة.\n• **التصدير والاستعادة:** يمكنك أخذ نسخة احتياطية على قرص خارجي أو استرجاع بياناتك من الإعدادات.\n• **الإنترنت:** إرسال القسائم عبر واتساب والتحقق من تحديث البرنامج يحتاجان إلى اتصال."
     },
     en: {
       question: "How do offline data privacy, automated backups, and manual restores operate?",
-      answer: "The platform operates on a strict, hardened Local-First architecture:\n\n• **100% Offline Privacy:** Data lives securely inside a local SQLite database file on your PC without external cloud exposure.\n• **Automated Rolling Backups:** Routine snapshots are archived to your Documents folder upon startup with automatic pruning.\n• **Manual Backup & Restore:** Easily export full snapshots to USB flash drives or preview and restore backups from the Settings pane."
+      answer: "Application data is stored locally in SQLite on your PC:\n\n• **Local data:** The database file lives in the application's data folder and is not uploaded to a cloud service.\n• **Automatic backups:** Snapshots are written to the 'backups' folder next to the database on a change/schedule basis, keeping the latest 30 copies.\n• **Manual backup & restore:** Export a snapshot to external storage or restore one from Settings.\n• **Internet:** Sending payslips through WhatsApp and checking for application updates require a connection."
     }
   },
   {
@@ -234,6 +217,27 @@ export const KNOWLEDGE_BASE: KnowledgeItem[] = [
       question: "How do company preferences, currency, grace periods, and online updates work?",
       answer: "The 'Settings' panel provides centralized configuration control:\n\n• **Company Profile:** Update company name, owner name, and executive title.\n• **Currency & Decimals:** Set operating currency (e.g., Kuwaiti Dinar KWD) and decimal precision (e.g., 3 decimals for fils).\n• **Grace Period:** Configurable grace minutes allowed for punch-in delays before registering tardiness.\n• **Standard Hours:** Daily expected shift commitment (e.g., 8 hours).\n• **Online Updater:** Integrated one-click update checker to download and apply new versions safely."
     }
+  },
+  {
+    id: "kiosk_verification_pin_photo",
+    category: "security",
+    keywords: [
+      "پین", "پین کد", "وبکم", "دوربین", "عکس", "تصویر", "تقلب", "جلوگیری", "حذف خودکار", "۲ ماه",
+      "رمز", "كاميرا", "صورة", "صور", "تلاعب", "تلقائي", "شهرين",
+      "pin", "webcam", "camera", "photo", "fraud", "buddy punching", "retention", "60 days", "cleanup"
+    ],
+    fa: {
+      question: "پین‌کد کارمندان، ثبت عکس با وبکم و پاکسازی خودکار تصاویر چگونه کار می‌کند؟",
+      answer: "برای جلوگیری از ثبت تردد توسط همکاران و خطاهای تصادفی، دو لایه حفاظتی در کیوسک وجود دارد:\n\n۱. **پین‌کد ۴ رقمی شخصی:** در صفحه «کارمندان» می‌توانید برای هر کارمند یک پین‌کد ۴ رقمی تنظیم کنید. هنگام ثبت ورود، استراحت یا خروج در کیوسک، سیستم پین را می‌خواهد.\n۲. **ثبت عکس لحظه‌ای با وبکم:** در لحظه شروع و پایان شیفت، در صورت اتصال وبکم، تصویر کارمند با حجم کم ذخیره می‌شود.\n۳. **مشاهده در پنل مدیریت:** کارفرما می‌تواند در «حضور و گزارش‌ها» و «گزارش کارمند» با کلیک روی آیکون دوربین، تصاویر ورود و خروج شیفت را کنار هم ببیند.\n۴. **پاکسازی خودکار ۲ ماهه:** تصاویر پس از ۶۰ روز (۲ ماه) به‌صورت خودکار از سیستم حذف می‌شوند تا فضای هارد پر نشود."
+    },
+    ar: {
+      question: "كيف يعمل رمز PIN للموظفين والتقاط صورة الكاميرا والحذف التلقائي للصور؟",
+      answer: "لمنع تسجيل الدوام بالإنابة أو النقر بالخطأ، يوفر النظام طبقتَي تحقق في الكشك:\n\n١. **رمز PIN شخصي من ٤ أرقام:** يمكن تعيين رمز سري لكل موظف من شاشة «الموظفين» يُطلب عند بدء الوردية أو الاستراحة أو الإنهاء.\n٢. **التقاط صورة بالكاميرا:** عند بدء الوردية وإنهائها، يتم التقاط صورة خفيفة بالكاميرا وحفظها محلياً.\n٣. **المعاينة من لوحة الإدارة:** يستطيع المدير الضغط على أيقونة الكاميرا في «الدوام والتقارير» أو «تقرير الموظف» لعرض صورتي الدخول والخروج معاً.\n٤. **تنظيف تلقائي بعد شهرين:** تُحذف الصور التي يتجاوز عمرها ٦٠ يوماً تلقائياً لمنع امتلاء القرص."
+    },
+    en: {
+      question: "How do employee PINs, webcam punch photos, and 60-day auto-cleanup work?",
+      answer: "To prevent buddy punching and accidental clicks, the kiosk includes two verification layers:\n\n1. **4-Digit Personal PIN:** Admins can assign a 4-digit PIN per employee in the Employees tab, required before clocking in, taking breaks, or clocking out.\n2. **Webcam Photo Verification:** When starting or finishing a shift, a lightweight photo is captured automatically if a webcam is connected.\n3. **Admin Photo Inspection:** Managers can click the camera icon in Attendance Reports or the Employee Report modal to inspect start and end shift photos side-by-side.\n4. **Automatic 60-Day Cleanup:** Stored punch photos older than 60 days (2 months) are automatically purged so disk space never fills up."
+    }
   }
 ]
 
@@ -264,7 +268,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
   if (isGreeting) {
     if (lang === "fa") {
       return {
-        answer: "سلام و درود! من دستیار هوشمند اختصاصی پلتفرم حضور و غیاب و حقوق هستم. در تمام زمینه‌های ثبت تردد، شیفت‌های چندگانه، مرخصی‌ها، محاسبه فیش حقوقی، گزارشات اکسل، ارسال واتساپ و امنیت سیستم آماده پاسخگویی هستم. چه سوالی دارید؟",
+        answer: "سلام! من راهنمای داخلی این سیستم حضور و غیاب و حقوق هستم. می‌توانم دربارهٔ ثبت تردد، شیفت‌های چندگانه، محاسبهٔ فیش حقوقی، گزارش‌های اکسل و تنظیمات راهنمایی‌تان کنم. چه سوالی دارید؟",
         suggestions: [
           "نحوه ثبت تردد و وقت استراحت در کیوسک چگونه است؟",
           "آیا امکان ثبت چند شیفت در یک روز وجود دارد؟",
@@ -274,7 +278,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
     }
     if (lang === "ar") {
       return {
-        answer: "أهلاً وسهلاً بك! أنا المساعد الذكي لنظام الحضور والرواتب. يسعدني إرشادك في كل ما يخص تسجيل الدوام، الورديات المتعددة، الإجازات، احتساب الرواتب، تقارير Excel، وإرسال القسائم عبر واتساب. كيف يمكنني مساعدتك اليوم؟",
+        answer: "مرحباً بك! أنا دليل الاستخدام المدمج لنظام الحضور والرواتب. يمكنني إرشادك في تسجيل الدوام، الورديات المتعددة، احتساب الرواتب، تقارير Excel، والإعدادات. كيف يمكنني مساعدتك اليوم؟",
         suggestions: [
           "كيف يتم تسجيل الحضور وأوقات الاستراحة في الكشك؟",
           "هل يمكن تسجيل أكثر من وردية في نفس اليوم؟",
@@ -283,7 +287,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
       }
     }
     return {
-      answer: "Hello! I am the platform's AI Assistant. I can guide you through attendance logging, split shifts, leave management, payroll calculations, Excel reporting, WhatsApp payslip sharing, and offline security. How can I help you today?",
+      answer: "Hello! I am the built-in help guide for this attendance and payroll system. I can walk you through attendance logging, split shifts, payroll calculations, Excel reports, and settings. How can I help you today?",
       suggestions: [
         "How do attendance punch-in and break tracking work in the Kiosk?",
         "Can employees log multiple or split shifts on the same day?",
@@ -302,7 +306,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
   ) {
     if (lang === "fa") {
       return {
-        answer: "من هوش مصنوعی اختصاصی این سیستم هستم؛ طراحی شده‌ام تا به عنوان یک دستیار همراه، تمامی قوانین محاسباتی حقوق و دستمزد، جزئیات تردد، مدیریت مرخصی‌ها، نحوه صدور گزارشات اکسل و امکانات امنیتی سامانه را به زبان ساده و حرفه‌ای برای شما توضیح دهم.",
+        answer: "من راهنمای داخلی این سیستم هستم و قوانین محاسبهٔ حقوق، جزئیات تردد، گزارش‌های اکسل و تنظیمات را به زبان ساده توضیح می‌دهم.",
         suggestions: [
           "آیا امکان ثبت چند شیفت در یک روز وجود دارد؟",
           "خروجی فایل اکسل چه مواردی را شامل می‌شود؟",
@@ -312,7 +316,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
     }
     if (lang === "ar") {
       return {
-        answer: "أنا المساعد الذكي الاصطناعي لهذه المنظومة. مهمتي إرشادك وتقديم شروحات شاملة وموثوقة حول إدارة أوقات الدوام، احتساب الأجور، الورديات المتعددة، الإجازات، النسخ الاحتياطي، وإعدادات المنشأة بأعلى درجات الدقة والوضوح.",
+        answer: "أنا دليل الاستخدام الداخلي لهذا النظام. أشرح قواعد احتساب الرواتب، تفاصيل الدوام، تقارير Excel، والنسخ الاحتياطي والإعدادات بوضوح.",
         suggestions: [
           "هل يمكن تسجيل أكثر من وردية في نفس اليوم؟",
           "ماذا تتضمن ملفات Excel المصدرة؟",
@@ -321,7 +325,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
       }
     }
     return {
-      answer: "I am this platform's dedicated AI Assistant, specialized in providing guidance across all attendance policies, multi-shift logging, leave tracking, payroll math, Excel exports, and local-first security.",
+      answer: "I am the built-in help guide for this system, covering attendance rules, split shifts, payroll calculations, Excel exports, backups, and settings.",
       suggestions: [
         "Can employees log multiple or split shifts on the same day?",
         "What is included in the exported Excel workbooks?",
@@ -374,7 +378,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
 
   if (lang === "fa") {
     return {
-      answer: "من برای راهنمایی درباره تمام بخش‌های این سیستم حضور و غیاب و حقوق آموزش دیده‌ام. سوال شما دقیقاً شناسایی نشد، اما می‌توانید درباره هر یک از موضوعات زیر از من بپرسید تا راهنمایی‌تان کنم:\n\n۱. **ثبت تردد در کیوسک و چند شیفت در روز**\n۲. **اصلاح و ویرایش سوابق تردد توسط مدیر**\n۳. **مدیریت مرخصی‌ها و کسر از کارکرد**\n۴. **محاسبات حقوق، اضافه کار و صدور فیش**\n۵. **پیش‌نمایش فیش، امضای دیجیتال و چاپ رسید رسمی**\n۶. **ارسال مستقیم فیش حقوقی از طریق واتساپ**\n۷. **خروجی اکسل پیشرفته به ساعت و دقیقه با فرمول سرجمع**\n۸. **امنیت آفلاین، پشتیبان‌گیری خودکار و بازیابی اضطراری رمز**",
+      answer: "سوال شما دقیقاً شناسایی نشد، اما می‌توانید درباره هر یک از موضوعات زیر بپرسید:\n\n۱. **ثبت تردد در کیوسک و چند شیفت در روز**\n۲. **اصلاح و ویرایش سوابق تردد توسط مدیر**\n۳. **محاسبات حقوق، اضافه کار و صدور فیش**\n۴. **پیش‌نمایش فیش، امضای دیجیتال و چاپ رسید رسمی**\n۵. **ارسال مستقیم فیش حقوقی از طریق واتساپ**\n۶. **خروجی اکسل پیشرفته به ساعت و دقیقه با فرمول سرجمع**\n۷. **پشتیبان‌گیری، بازیابی و بازیابی اضطراری رمز**",
       suggestions: [
         "نحوه ثبت تردد و وقت استراحت در کیوسک چگونه است؟",
         "آیا امکان ثبت چند شیفت در یک روز وجود دارد؟",
@@ -385,7 +389,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
 
   if (lang === "ar") {
     return {
-      answer: "أنا متخصص في الإجابة عن كافة تفاصيل نظام الحضور والرواتب. لم أتعرف على سؤالك بدقة، ولكن يمكنك سؤالي عن أي من المواضيع التالية وسأجيبك فوراً:\n\n١. **تسجيل الحضور في الكشك والورديات المتعددة في اليوم**\n٢. **تعديل وتصحيح سجلات الدوام من قبل الإدارة**\n٣. **إدارة الإجازات وأثرها على الراتب**\n٤. **احتساب الرواتب والعمل الإضافي وقسائم الصرف**\n٥. **معاينة القسائم والتوقيع والطباعة الرسمية**\n٦. **إرسال قسائم الرواتب عبر واتساب للموظفين**\n٧. **تصدير تقارير Excel بالساعات والدقائق ومعادلات الإجمالي**\n٨. **الأمان المحلي والنسخ الاحتياطي التلقائي واستعادة رمز المرور**",
+      answer: "لم أتعرف على سؤالك بدقة، ولكن يمكنك السؤال عن أي من المواضيع التالية:\n\n١. **تسجيل الحضور في الكشك والورديات المتعددة في اليوم**\n٢. **تعديل وتصحيح سجلات الدوام من قبل الإدارة**\n٣. **احتساب الرواتب والعمل الإضافي وقسائم الصرف**\n٤. **معاينة القسائم والتوقيع والطباعة الرسمية**\n٥. **إرسال قسائم الرواتب عبر واتساب للموظفين**\n٦. **تصدير تقارير Excel بالساعات والدقائق**\n٧. **النسخ الاحتياطي والاستعادة واستعادة رمز المرور**",
       suggestions: [
         "كيف يتم تسجيل الحضور وأوقات الاستراحة في الكشك؟",
         "هل يمكن تسجيل أكثر من وردية في نفس اليوم؟",
@@ -395,7 +399,7 @@ export function queryAIAssistant(prompt: string, lang: Language): AIAssistantRes
   }
 
   return {
-    answer: "I am specifically trained to assist with all capabilities of this Attendance & Payroll platform. I couldn't find an exact match for your inquiry, but feel free to ask about any of these core areas:\n\n1. **Kiosk Punching & Multiple Shifts per Day**\n2. **Attendance Adjustments by Management**\n3. **Leave Management & Payroll Deductions**\n4. **Salary Engine, Overtime & Net Pay Calculation**\n5. **Payslip Previewing, Digital Signing & Receipt Printing**\n6. **Instant Payslip Delivery via WhatsApp**\n7. **Excel Exports with Hours & Minutes Totals**\n8. **Local-First Privacy, Backups & Emergency Recovery**",
+    answer: "I couldn't find an exact match for your inquiry, but you can ask about any of these areas:\n\n1. **Kiosk Punching & Multiple Shifts per Day**\n2. **Attendance Adjustments by Management**\n3. **Salary Engine, Overtime & Net Pay Calculation**\n4. **Payslip Previewing, Digital Signing & Receipt Printing**\n5. **Instant Payslip Delivery via WhatsApp**\n6. **Excel Exports with Hours & Minutes Totals**\n7. **Backups, Restore & Emergency Recovery**",
     suggestions: [
       "How do attendance punch-in and break tracking work in the Kiosk?",
       "Can employees log multiple or split shifts on the same day?",

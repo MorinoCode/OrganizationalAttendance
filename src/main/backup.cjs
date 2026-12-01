@@ -56,7 +56,6 @@ function validateBackup(payload) {
 
   const employees = assertArray(data.employees, "employees")
   const attendance = assertArray(data.attendance, "attendance")
-  const leaves = assertArray(data.leaves, "leaves")
   const payslips = assertArray(data.payslips, "payslips")
 
   const employeeIds = new Set()
@@ -74,15 +73,6 @@ function validateBackup(payload) {
     assertDateValue(record.recordDate, "attendance.recordDate")
   }
 
-  for (const leave of leaves) {
-    if (!leave?.id || !leave?.employeeId || !employeeIds.has(leave.employeeId)) {
-      throw appError("backup_invalid", "Backup contains a leave record without a valid employee.")
-    }
-    assertDateValue(leave.startDate, "leaves.startDate")
-    assertDateValue(leave.endDate, "leaves.endDate")
-    if (leave.endDate < leave.startDate) throw appError("backup_invalid", "Backup contains a leave with an invalid range.")
-  }
-
   const numbers = new Set()
   for (const payslip of payslips) {
     if (!payslip?.id || !payslip?.number || !payslip?.employeeName) {
@@ -98,7 +88,6 @@ function validateBackup(payload) {
     settings: data.settings ?? {},
     employees,
     attendance,
-    leaves,
     payslips
   }
 }
@@ -146,7 +135,6 @@ function summarizeBackup(filePath, payload, data) {
     counts: {
       employees: data.employees.length,
       attendance: data.attendance.length,
-      leaves: data.leaves.length,
       payslips: data.payslips.length
     },
     attendanceFrom: dates[0] ?? null,

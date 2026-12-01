@@ -1,7 +1,7 @@
 import React, { useEffect } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react"
+import { AlertCircle, CheckCircle2, Info } from "lucide-react"
 
 export type FeedbackTone = "success" | "error" | "info"
 
@@ -10,6 +10,7 @@ export interface FeedbackBannerProps {
   message: string
   onClose?: () => void
   duration?: number
+  inline?: boolean
 }
 
 const TONES: Record<
@@ -52,31 +53,35 @@ const TONES: Record<
   }
 }
 
-export const FeedbackBanner: React.FC<FeedbackBannerProps> = ({ tone, message, onClose, duration }) => {
+export const FeedbackBanner: React.FC<FeedbackBannerProps> = ({ tone, message, onClose, duration, inline = false }) => {
   const { t } = useTranslation()
   const styles = TONES[tone]
 
   useEffect(() => {
-    if (!onClose) return
+    if (!onClose || inline) return
     const ms = duration ?? (tone === "error" ? 8000 : 5000)
     if (ms <= 0) return
     const timer = setTimeout(onClose, ms)
     return () => clearTimeout(timer)
-  }, [onClose, tone, message, duration])
+  }, [onClose, tone, message, duration, inline])
 
   useEffect(() => {
-    if (!onClose) return
+    if (!onClose || inline) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [onClose])
+  }, [onClose, inline])
 
   const popup = (
     <div
-      role="status"
-      className="fixed top-6 left-1/2 -translate-x-1/2 z-[99999] w-[94vw] max-w-xl pointer-events-auto transition-all duration-300 animate-in fade-in slide-in-from-top-4"
+      role={tone === "error" ? "alert" : "status"}
+      className={
+        inline
+          ? "relative w-full pointer-events-auto"
+          : "fixed top-[calc(var(--app-header-height,4.5rem)+1rem)] left-1/2 z-[45] w-[94vw] max-w-xl -translate-x-1/2 pointer-events-auto transition-all duration-300 animate-in fade-in slide-in-from-top-4"
+      }
     >
       <div className={`relative overflow-hidden rounded-2xl border backdrop-blur-xl p-4 sm:p-4.5 ${styles.wrapper}`}>
         <div className={`absolute top-0 inset-x-0 h-[2px] ${styles.line}`} />
@@ -93,28 +98,20 @@ export const FeedbackBanner: React.FC<FeedbackBannerProps> = ({ tone, message, o
             </p>
           </div>
           {onClose && (
-            <div className="flex items-center gap-1.5 shrink-0 self-center">
-              <button
-                type="button"
-                onClick={onClose}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all ${styles.btn}`}
-              >
-                {t("common.close")}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-1.5 opacity-60 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                aria-label={t("common.close")}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className={`shrink-0 self-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${styles.btn}`}
+            >
+              {t("common.close")}
+            </button>
           )}
         </div>
       </div>
     </div>
   )
+
+  if (inline) return popup
 
   if (typeof document !== "undefined") {
     return createPortal(popup, document.body)

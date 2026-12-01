@@ -28,9 +28,9 @@ import { addDays, DatePreset, formatDate, formatDateTime, formatDuration, getPre
 import { formatMoney, fromInputValue, toInputValue } from "../services/money"
 import {
   computeNetMinor,
+  payslipRecalcKey,
   suggestBaseSalaryMinor,
-  suggestOvertimeAmountMinor,
-  suggestUnpaidLeaveDeductionMinor
+  suggestOvertimeAmountMinor
 } from "../services/payroll"
 import {
   AttendanceSummary,
@@ -44,6 +44,8 @@ import { ConfirmDialog } from "../components/ConfirmDialog"
 import { FeedbackBanner, FeedbackTone } from "../components/FeedbackBanner"
 import { PayslipPreviewModal } from "../components/PayslipPreviewModal"
 import { buildPayslipMessage, openWhatsAppPayslip, cleanPhoneNumber } from "../utils/whatsapp"
+import { useFocusTrap } from "../hooks/useFocusTrap"
+import { LocalizedDateInput } from "../components/LocalizedTemporalInput"
 
 interface PayrollPageProps {
   settings: CompanySettings
@@ -58,7 +60,6 @@ interface PayrollFormState {
   workedDays: number
   workedMinutes: number
   overtimeMinutes: number
-  unpaidLeaveDays: number
   baseSalary: string
   overtimeAmount: string
   bonuses: string
@@ -96,6 +97,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
   const [previewPayslip, setPreviewPayslip] = useState<Payslip | null>(null)
   const [summary, setSummary] = useState<AttendanceSummary>(EMPTY_SUMMARY)
   const [loadingSummary, setLoadingSummary] = useState(false)
+  const [recalcFailed, setRecalcFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<Payslip | null>(null)
@@ -104,6 +106,9 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState<{ id: string; written: number; total: number } | null>(null)
   const exportIdRef = useRef<string | null>(null)
+  const recalcKeyRef = useRef<string | null>(null)
+  const recalcRequestRef = useRef(0)
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(form))
 
   useEffect(() => {
     if (!form) return
@@ -185,12 +190,17 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
     async (employeeId: string, fromDate: string, toDate: string) => {
       const employee = employees.find(item => item.id === employeeId)
       if (!employee) return
+      const requestId = ++recalcRequestRef.current
       setLoadingSummary(true)
+      setRecalcFailed(false)
       try {
-        const [aggregate, unpaidDays] = await Promise.all([
-          api.attendance.aggregate({ employeeId, fromDate, toDate, dailyHours: settings.defaultDailyHours }),
-          api.leaves.unpaidDays(employeeId, fromDate, toDate)
-        ])
+        const aggregate = await api.attendance.aggregate({
+          employeeId,
+          fromDate,
+          toDate,
+          dailyHours: settings.defaultDailyHours
+        })
+        if (requestId !== recalcRequestRef.current) return
         setSummary(aggregate)
         setForm(current =>
           current
@@ -199,26 +209,31 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                 workedDays: aggregate.workedDays,
                 workedMinutes: aggregate.workedMinutes,
                 overtimeMinutes: aggregate.overtimeMinutes,
-                unpaidLeaveDays: unpaidDays,
                 baseSalary: toInputValue(suggestBaseSalaryMinor(employee, settings, aggregate), decimals),
-                overtimeAmount: toInputValue(suggestOvertimeAmountMinor(employee, settings, aggregate), decimals),
-                deductions: toInputValue(suggestUnpaidLeaveDeductionMinor(employee, settings, unpaidDays), decimals)
+                overtimeAmount: toInputValue(suggestOvertimeAmountMinor(employee, settings, aggregate), decimals)
               }
             : current
         )
       } catch (caught) {
+        if (requestId !== recalcRequestRef.current) return
+        setRecalcFailed(true)
         handleError(caught)
       } finally {
-        setLoadingSummary(false)
+        if (requestId === recalcRequestRef.current) setLoadingSummary(false)
       }
     },
     [employees, settings, decimals, handleError]
   )
 
   useEffect(() => {
-    if (!form || form.id) return
+    if (!form) return
+    const key = payslipRecalcKey(form)
+    // Opening an existing payslip must preserve its historical values. Recalculate
+    // only after the employee or period actually changes.
+    if (recalcKeyRef.current === key) return
+    recalcKeyRef.current = key
     void recalculate(form.employeeId, form.periodStart, form.periodEnd)
-  }, [form?.employeeId, form?.periodStart, form?.periodEnd, form?.id])
+  }, [form?.employeeId, form?.periodStart, form?.periodEnd, recalculate])
 
   const openCreate = () => {
     const active = employees.filter(employee => employee.isActive)
@@ -227,7 +242,12 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
       return
     }
     const preferred = active.find(employee => employee.id === filterEmployeeId) ?? active[0]
+    setFeedback(null)
     setSummary(EMPTY_SUMMARY)
+    setLoadingSummary(false)
+    setRecalcFailed(false)
+    recalcRequestRef.current += 1
+    recalcKeyRef.current = null
     setForm({
       employeeId: preferred.id,
       periodStart: monthStartKey(),
@@ -235,7 +255,6 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
       workedDays: 0,
       workedMinutes: 0,
       overtimeMinutes: 0,
-      unpaidLeaveDays: 0,
       baseSalary: toInputValue(0, decimals),
       overtimeAmount: toInputValue(0, decimals),
       bonuses: toInputValue(0, decimals),
@@ -247,6 +266,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
   }
 
   const openEdit = (slip: Payslip) => {
+    setFeedback(null)
     setSummary({
       workedDays: slip.workedDays,
       workedMinutes: slip.workedMinutes,
@@ -256,6 +276,10 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
       firstDate: slip.periodStart,
       lastDate: slip.periodEnd
     })
+    setLoadingSummary(false)
+    setRecalcFailed(false)
+    recalcRequestRef.current += 1
+    recalcKeyRef.current = payslipRecalcKey(slip)
     setForm({
       id: slip.id,
       employeeId: slip.employeeId,
@@ -264,7 +288,6 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
       workedDays: slip.workedDays,
       workedMinutes: slip.workedMinutes,
       overtimeMinutes: slip.overtimeMinutes,
-      unpaidLeaveDays: slip.unpaidLeaveDays,
       baseSalary: toInputValue(slip.baseSalaryMinor, decimals),
       overtimeAmount: toInputValue(slip.overtimeAmountMinor, decimals),
       bonuses: toInputValue(slip.bonusesMinor, decimals),
@@ -277,7 +300,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (!form) return
+    if (!form || loadingSummary || recalcFailed) return
     setSaving(true)
     try {
       const saved = await api.payslips.save({
@@ -289,7 +312,6 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
         workedMinutes: form.workedMinutes,
         breakMinutes: summary.breakMinutes,
         overtimeMinutes: form.overtimeMinutes,
-        unpaidLeaveDays: form.unpaidLeaveDays,
         baseSalaryMinor: fromInputValue(form.baseSalary, decimals),
         overtimeAmountMinor: fromInputValue(form.overtimeAmount, decimals),
         bonusesMinor: fromInputValue(form.bonuses, decimals),
@@ -439,7 +461,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
 
   return (
     <div className="space-y-6">
-      {feedback && <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} />}
+      {feedback && !form && <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} />}
 
       <div className="panel flex flex-wrap items-center justify-between gap-4 px-6 py-5 no-print">
         <div>
@@ -628,7 +650,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                               ·
                             </span>
                             <span className="whitespace-nowrap" dir="ltr">
-                              {slip.periodStart} → {slip.periodEnd}
+                              {formatDate(slip.periodStart, lang)} → {formatDate(slip.periodEnd, lang)}
                             </span>
                           </p>
                         </div>
@@ -639,6 +661,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                     </button>
                     <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[rgba(214,186,140,0.1)] pt-2">
                       <span
+                        title={slip.isSigned ? t("payroll.unsignFirst") : undefined}
                         className={`chip ${
                           slip.isSigned
                             ? "border-[rgba(70,195,159,0.32)] bg-[rgba(43,166,136,0.12)] text-[#78dcbc]"
@@ -672,9 +695,10 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                         <button
                           type="button"
                           onClick={() => openEdit(slip)}
-                          title={t("common.edit")}
+                          disabled={slip.isSigned}
+                          title={slip.isSigned ? t("payroll.unsignFirst") : t("common.edit")}
                           aria-label={t("common.edit")}
-                          className="grid h-7 w-7 place-items-center rounded-md border border-[color:var(--line)] bg-[rgba(255,246,230,0.03)] text-[#9d9182] transition-colors hover:bg-[rgba(255,246,230,0.08)] hover:text-[#e6c98a]"
+                          className="grid h-7 w-7 place-items-center rounded-md border border-[color:var(--line)] bg-[rgba(255,246,230,0.03)] text-[#9d9182] transition-colors hover:bg-[rgba(255,246,230,0.08)] hover:text-[#e6c98a] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(255,246,230,0.03)] disabled:hover:text-[#9d9182]"
                         >
                           <Pencil className="h-3 w-3" aria-hidden />
                         </button>
@@ -694,9 +718,10 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                         <button
                           type="button"
                           onClick={() => setDeleting(slip)}
-                          title={t("payroll.deletePayslip")}
+                          disabled={slip.isSigned}
+                          title={slip.isSigned ? t("payroll.unsignFirst") : t("payroll.deletePayslip")}
                           aria-label={t("payroll.deletePayslip")}
-                          className="grid h-7 w-7 place-items-center rounded-md border border-[rgba(200,95,78,0.25)] bg-[rgba(200,95,78,0.08)] text-[#c98a7e] transition-colors hover:bg-[rgba(200,95,78,0.18)] hover:text-[#e9a094]"
+                          className="grid h-7 w-7 place-items-center rounded-md border border-[rgba(200,95,78,0.25)] bg-[rgba(200,95,78,0.08)] text-[#c98a7e] transition-colors hover:bg-[rgba(200,95,78,0.18)] hover:text-[#e9a094] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(200,95,78,0.08)] disabled:hover:text-[#c98a7e]"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden />
                         </button>
@@ -751,7 +776,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                 <div>
                   <span className="mb-1 block text-xs text-slate-500">{t("payroll.period")}</span>
                   <span className="whitespace-nowrap font-mono text-[0.7rem] font-medium text-slate-800" dir="ltr">
-                    {selectedPayslip.periodStart} → {selectedPayslip.periodEnd}
+                    {formatDate(selectedPayslip.periodStart, lang)} → {formatDate(selectedPayslip.periodEnd, lang)}
                   </span>
                 </div>
               </div>
@@ -800,11 +825,6 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                       <tr>
                         <td className="p-3 text-rose-600">
                           {t("payroll.deductions")}
-                          {selectedPayslip.unpaidLeaveDays > 0 && (
-                            <span className="ms-2 text-[11px] text-slate-500">
-                              ({selectedPayslip.unpaidLeaveDays} {t("payroll.unpaidLeaveDays")})
-                            </span>
-                          )}
                         </td>
                         <td className="p-3 text-center font-mono">-</td>
                         <td className="p-3 text-end font-mono font-bold text-rose-600">
@@ -877,9 +897,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
           }}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="payslip-form-title"
+            tabIndex={-1}
             className="custom-scrollbar panel max-h-[92vh] w-full max-w-2xl overflow-y-auto p-6"
           >
             <div className="flex items-center justify-between border-b border-[color:var(--line)] pb-4">
@@ -896,6 +918,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
               </button>
             </div>
 
+            {feedback && (
+              <div className="mt-4">
+                <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} inline />
+              </div>
+            )}
             <form onSubmit={handleSave} className="mt-5 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="payslip-employee">
@@ -926,7 +953,6 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                     onClick={() => {
                       const r = getPresetDateRange(preset)
                       setForm({ ...form, periodStart: r.start, periodEnd: r.end })
-                      void recalculate(form.employeeId, r.start, r.end)
                     }}
                     className="rounded-lg border border-[color:var(--line)] bg-[rgba(255,246,230,0.04)] px-2 py-0.5 text-[10px] text-[#c8beaf] transition-colors hover:bg-[rgba(214,171,91,0.12)] hover:text-[#e6c98a]"
                   >
@@ -940,11 +966,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                   <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="payslip-start">
                     {t("attendance.fromDate")}
                   </label>
-                  <input
+                  <LocalizedDateInput
                     id="payslip-start"
-                    type="date"
                     value={form.periodStart}
-                    onChange={event => setForm({ ...form, periodStart: event.target.value })}
+                    lang={lang}
+                    onChange={periodStart => setForm({ ...form, periodStart })}
                     className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
                   />
                 </div>
@@ -952,11 +978,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                   <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="payslip-end">
                     {t("attendance.toDate")}
                   </label>
-                  <input
+                  <LocalizedDateInput
                     id="payslip-end"
-                    type="date"
                     value={form.periodEnd}
-                    onChange={event => setForm({ ...form, periodEnd: event.target.value })}
+                    lang={lang}
+                    onChange={periodEnd => setForm({ ...form, periodEnd })}
                     className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
                   />
                 </div>
@@ -979,6 +1005,12 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                   </button>
                 </div>
 
+                {recalcFailed && (
+                  <p role="alert" className="mt-2 flex items-center gap-1.5 text-[11px] text-rose-300">
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                    {t("payroll.recalcFailed")}
+                  </p>
+                )}
                 {summary.openRecords > 0 && (
                   <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-300">
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
@@ -1140,11 +1172,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                   <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="payslip-date">
                     {t("payroll.paymentDate")}
                   </label>
-                  <input
+                  <LocalizedDateInput
                     id="payslip-date"
-                    type="date"
                     value={form.paymentDate}
-                    onChange={event => setForm({ ...form, paymentDate: event.target.value })}
+                    lang={lang}
+                    onChange={paymentDate => setForm({ ...form, paymentDate })}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
@@ -1179,10 +1211,10 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings, onSessionEnd
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || loadingSummary || recalcFailed}
                   className="btn btn-primary flex-1"
                 >
-                  {saving ? t("common.loading") : t("common.save")}
+                  {saving || loadingSummary ? t("common.loading") : t("common.save")}
                 </button>
               </div>
             </form>

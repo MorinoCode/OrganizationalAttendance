@@ -17,7 +17,6 @@ function resetDatabase(): void {
   const db = database.getDb()
   db.exec("DELETE FROM break_logs")
   db.exec("DELETE FROM attendance_records")
-  db.exec("DELETE FROM leaves")
   db.exec("DELETE FROM payslips")
   db.exec("DELETE FROM employees")
   db.exec("DELETE FROM audit_logs")
@@ -179,12 +178,14 @@ describe("employee lifecycle", () => {
     const start = new Date(2026, 10, 25, 8, 0, 0).getTime()
     repositories.punchIn(employee.id, { now: start })
 
+    expect(repositories.getEmployee(employee.id)?.hasHistory).toBe(true)
     expectCode(() => repositories.deleteEmployee(employee.id, "admin"), "employee_has_history")
     expect(repositories.getEmployee(employee.id)).not.toBeNull()
   })
 
   it("deletes an employee with no history", () => {
     const employee = seedEmployee()
+    expect(repositories.getEmployee(employee.id)?.hasHistory).toBe(false)
     repositories.deleteEmployee(employee.id, "admin")
     expect(repositories.getEmployee(employee.id)).toBeNull()
   })
@@ -197,7 +198,7 @@ describe("employee lifecycle", () => {
   it("never exposes salary fields in the kiosk projection", () => {
     seedEmployee()
     const [publicEmployee] = repositories.listPublicEmployees()
-    expect(Object.keys(publicEmployee).sort()).toEqual(["department", "employeeCode", "fullName", "id"])
+    expect(Object.keys(publicEmployee).sort()).toEqual(["department", "employeeCode", "fullName", "hasPin", "id"])
   })
 })
 
@@ -257,6 +258,71 @@ describe("payslips", () => {
     expect(repositories.listPayslips({ employeeId: employee.id })).toHaveLength(1)
   })
 
+  it("moves an edited payslip to the new employee and period without keeping the old snapshot", () => {
+    const first = seedEmployee({ fullName: "Ali", employeeCode: "KW-310" })
+    const second = seedEmployee({ fullName: "Sara", employeeCode: "KW-311", department: "Sales" })
+    const slip = repositories.savePayslip(
+      {
+        employeeId: first.id,
+        periodStart: "2026-11-01",
+        periodEnd: "2026-11-30",
+        workedDays: 26,
+        workedMinutes: 12_480,
+        baseSalaryMinor: 300_000,
+        paymentMethod: "cash"
+      },
+      "admin"
+    )
+
+    const updated = repositories.savePayslip(
+      {
+        id: slip.id,
+        employeeId: second.id,
+        periodStart: "2026-12-01",
+        periodEnd: "2026-12-31",
+        workedDays: 1,
+        workedMinutes: 40,
+        baseSalaryMinor: 12_000,
+        paymentMethod: "bank_transfer"
+      },
+      "admin"
+    )
+
+    expect(updated).toMatchObject({
+      id: slip.id,
+      number: slip.number,
+      employeeId: second.id,
+      employeeName: "Sara",
+      employeeCode: "KW-311",
+      department: "Sales",
+      periodStart: "2026-12-01",
+      periodEnd: "2026-12-31",
+      workedDays: 1,
+      workedMinutes: 40,
+      baseSalaryMinor: 12_000
+    })
+  })
+
+  it("refuses an edit that would collide with another payslip period", () => {
+    const employee = seedEmployee()
+    const first = repositories.savePayslip(
+      { employeeId: employee.id, periodStart: "2026-11-01", periodEnd: "2026-11-30", baseSalaryMinor: 100_000 },
+      "admin"
+    )
+    repositories.savePayslip(
+      { employeeId: employee.id, periodStart: "2026-12-01", periodEnd: "2026-12-31", baseSalaryMinor: 100_000 },
+      "admin"
+    )
+    expectCode(
+      () =>
+        repositories.savePayslip(
+          { id: first.id, employeeId: employee.id, periodStart: "2026-12-01", periodEnd: "2026-12-31", baseSalaryMinor: 1 },
+          "admin"
+        ),
+      "payslip_period_exists"
+    )
+  })
+
   it("marks delivery explicitly", () => {
     const employee = seedEmployee()
     const payslip = repositories.savePayslip(
@@ -274,29 +340,32 @@ describe("payslips", () => {
     expect(signed.isSigned).toBe(true)
     expect(signed.signedAt).not.toBeNull()
   })
-})
 
-describe("leaves", () => {
-  it("counts inclusive days and unpaid totals", () => {
+  it("locks signed payslips until their signature is explicitly removed", () => {
     const employee = seedEmployee()
-    const leave = repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "unpaid", startDate: "2026-11-02", endDate: "2026-11-04", isPaid: false },
+    const slip = repositories.savePayslip(
+      { employeeId: employee.id, periodStart: "2026-11-01", periodEnd: "2026-11-30", baseSalaryMinor: 100_000 },
       "admin"
     )
-    expect(leave.days).toBe(3)
-    expect(repositories.unpaidLeaveDaysInRange(employee.id, "2026-11-01", "2026-11-03")).toBe(2)
-  })
+    repositories.setPayslipSigned(slip.id, true, "admin")
 
-  it("rejects an inverted range", () => {
-    const employee = seedEmployee()
     expectCode(
       () =>
-        repositories.saveLeave(
-          { employeeId: employee.id, leaveType: "paid", startDate: "2026-11-05", endDate: "2026-11-01" },
+        repositories.savePayslip(
+          { id: slip.id, employeeId: employee.id, periodStart: "2026-11-01", periodEnd: "2026-11-30", baseSalaryMinor: 200_000 },
           "admin"
         ),
-      "invalid_date_range"
+      "payslip_signed_locked"
     )
+    expectCode(() => repositories.deletePayslip(slip.id, "admin"), "payslip_signed_locked")
+    expect(repositories.listPayslips({ employeeId: employee.id })[0].baseSalaryMinor).toBe(100_000)
+
+    repositories.setPayslipSigned(slip.id, false, "admin")
+    const updated = repositories.savePayslip(
+      { id: slip.id, employeeId: employee.id, periodStart: "2026-11-01", periodEnd: "2026-11-30", baseSalaryMinor: 200_000 },
+      "admin"
+    )
+    expect(updated.baseSalaryMinor).toBe(200_000)
   })
 })
 
@@ -375,7 +444,7 @@ describe("shift schedule and month close", () => {
     expect(corrected.earlyLeaveMinutes).toBe(30)
   })
 
-  it("summarises required, present, leave and absent days for a period", () => {
+  it("summarises required, present and absent days for a period", () => {
     repositories.updateSettings(
       { shiftStartMinutes: 480, shiftEndMinutes: 1020, graceMinutes: 10, workDays: [0, 1, 2, 3, 4] },
       "admin"
@@ -391,10 +460,6 @@ describe("shift schedule and month close", () => {
     repositories.punchOut(employee.id, { now: dayA + 9 * HOUR_MS })
     repositories.punchIn(employee.id, { now: dayB })
     repositories.punchOut(employee.id, { now: dayB + 9 * HOUR_MS })
-    repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "unpaid", startDate: "2026-10-06", endDate: "2026-10-06", isPaid: false },
-      "admin"
-    )
 
     const report = repositories.monthCloseReport({ fromDate: "2026-10-04", toDate: "2026-10-08" })
     expect(report.employees).toHaveLength(1)
@@ -402,19 +467,17 @@ describe("shift schedule and month close", () => {
     const row = report.employees[0]
     expect(row.requiredDays).toBe(5) // Sunday to Thursday, Friday and Saturday excluded
     expect(row.presentDays).toBe(2)
-    expect(row.leaveDays).toBe(1)
-    expect(row.absentDays).toBe(2)
-    expect(row.unpaidLeaveDays).toBe(1)
+    expect(row.absentDays).toBe(3)
     expect(row.lateMinutes).toBe(0) // 08:05 is inside the 10 minute grace window
     expect(row.openRecords).toBe(0)
 
     expect(report.totals.requiredDays).toBe(5)
-    expect(report.totals.absentDays).toBe(2)
+    expect(report.totals.absentDays).toBe(3)
     expect(report.asOf).toBe("2026-10-08")
     expect(report.shift.workDays).toEqual([0, 1, 2, 3, 4])
   })
 
-  it("records absences once, skipping days with punches or leave", () => {
+  it("records absences once, skipping days with punches", () => {
     repositories.updateSettings({ workDays: [0, 1, 2, 3, 4] }, "admin")
     const employee = seedEmployee()
     const db = database.getDb()
@@ -423,13 +486,9 @@ describe("shift schedule and month close", () => {
     const dayA = new Date(2026, 9, 4, 9, 0, 0).getTime()
     repositories.punchIn(employee.id, { now: dayA })
     repositories.punchOut(employee.id, { now: dayA + 8 * 60 * 60 * 1000 })
-    repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "paid", startDate: "2026-10-05", endDate: "2026-10-05", isPaid: true },
-      "admin"
-    )
 
     const first = repositories.markAbsences({ fromDate: "2026-10-04", toDate: "2026-10-08" }, "admin")
-    expect(first.inserted).toBe(3) // 06, 07 and 08 only
+    expect(first.inserted).toBe(4) // 05, 06, 07 and 08
 
     const second = repositories.markAbsences({ fromDate: "2026-10-04", toDate: "2026-10-08" }, "admin")
     expect(second.inserted).toBe(0)
@@ -438,13 +497,14 @@ describe("shift schedule and month close", () => {
       .listAttendance({ employeeId: employee.id })
       .filter((record: { status: string }) => record.status === "absent")
     expect(absent.map((record: { recordDate: string }) => record.recordDate).sort()).toEqual([
+      "2026-10-05",
       "2026-10-06",
       "2026-10-07",
       "2026-10-08"
     ])
 
     const cleared = repositories.clearAbsences({ fromDate: "2026-10-04", toDate: "2026-10-08" }, "admin")
-    expect(cleared.deleted).toBe(3)
+    expect(cleared.deleted).toBe(4)
     expect(
       repositories.listAttendance({ employeeId: employee.id }).filter((record: { status: string }) => record.status === "absent")
     ).toHaveLength(0)
@@ -495,7 +555,27 @@ describe("schema migrations", () => {
       .map((column: { name: string }) => column.name)
     expect(columns).toContain("late_minutes")
     expect(columns).toContain("early_leave_minutes")
-    expect(schema.SCHEMA_VERSION).toBe(5)
+    const tables = database
+      .getDb()
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((table: { name: string }) => table.name)
+    expect(tables).not.toContain("leaves")
+    const payslipColumns = database
+      .getDb()
+      .prepare("PRAGMA table_info(payslips)")
+      .all()
+      .map((column: { name: string }) => column.name)
+    expect(payslipColumns).not.toContain("unpaid_leave_days")
+    const empColumns = database
+      .getDb()
+      .prepare("PRAGMA table_info(employees)")
+      .all()
+      .map((column: { name: string }) => column.name)
+    expect(empColumns).toContain("pin_hash")
+    expect(columns).toContain("punch_in_photo")
+    expect(columns).toContain("punch_out_photo")
+    expect(schema.SCHEMA_VERSION).toBe(7)
 
     database.closeDatabase()
     fs.rmSync(dir, { recursive: true, force: true })
@@ -521,7 +601,7 @@ describe("backup validation", () => {
           app: "hozor-ghiab",
           formatVersion: 99,
           schemaVersion: 1,
-          data: { employees: [], attendance: [], leaves: [], payslips: [] }
+          data: { employees: [], attendance: [], payslips: [] }
         }),
       "backup_newer_version"
     )
@@ -537,7 +617,6 @@ describe("backup validation", () => {
           data: {
             employees: [],
             attendance: [{ id: "a1", employeeId: "ghost", recordDate: "2026-11-01" }],
-            leaves: [],
             payslips: []
           }
         }),

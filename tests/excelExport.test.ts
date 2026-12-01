@@ -20,7 +20,6 @@ function resetDatabase(): void {
   const db = database.getDb() as { exec: (sql: string) => void }
   db.exec("DELETE FROM break_logs")
   db.exec("DELETE FROM attendance_records")
-  db.exec("DELETE FROM leaves")
   db.exec("DELETE FROM payslips")
   db.exec("DELETE FROM employees")
   db.exec("DELETE FROM audit_logs")
@@ -166,6 +165,34 @@ describe("streaming Excel export", () => {
     expect(Number(totalRow.getCell(6).value)).toBe(summary.breakMinutes)
     expect(sheet.rowCount).toBe(attendanceSpec.headerRowIndex + 1 + expectedRows)
   }, 120000)
+
+  it("exports an open on-break shift with its live break and net minutes", async () => {
+    const employee = seedEmployee({ fullName: "Open Break", employeeCode: "KW-OPEN" })
+    const now = Date.now()
+    repositories.punchIn(employee.id, { now: now - 40 * 60_000 })
+    repositories.startBreak(employee.id, { now: now - 30 * 60_000 })
+    const today = new Date()
+    const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+    const target = path.join(workDir, "open-break.xlsx")
+
+    const result = await excelExport.exportAttendance({
+      filter: { fromDate: key, toDate: key },
+      spec: attendanceSpec,
+      targetPath: target
+    })
+    expect(result.rows).toBe(1)
+
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.readFile(target)
+    const sheet = workbook.worksheets[0]
+    const dataRow = sheet.getRow(attendanceSpec.headerRowIndex + 1)
+    expect(Number(dataRow.getCell(6).value)).toBe(30)
+    expect(String(dataRow.getCell(7).value)).toBe(formatDuration(10, "h", "m"))
+
+    const totalRow = sheet.getRow(attendanceSpec.headerRowIndex + 2)
+    expect(Number(totalRow.getCell(6).value)).toBe(30)
+    expect(String(totalRow.getCell(7).value)).toBe(formatDuration(10, "h", "m"))
+  }, 30000)
 
   it("exports a multi-page payslip ledger and keeps the trailing total line", async () => {
     const employees = Array.from({ length: 40 }, (_, index) =>

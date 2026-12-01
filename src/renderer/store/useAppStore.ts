@@ -24,10 +24,10 @@ interface AppState {
   login: (password: string) => Promise<void>
   emergencyReset: (verification: string, newPassword: string) => Promise<void>
   logout: () => Promise<void>
-  punchIn: (employeeId: string) => Promise<AttendanceRecord>
-  startBreak: (employeeId: string) => Promise<AttendanceRecord>
-  endBreak: (employeeId: string) => Promise<AttendanceRecord>
-  punchOut: (employeeId: string) => Promise<AttendanceRecord>
+  punchIn: (employeeId: string, options?: { pin?: string; photoDataUrl?: string | null }) => Promise<AttendanceRecord>
+  startBreak: (employeeId: string, options?: { pin?: string }) => Promise<AttendanceRecord>
+  endBreak: (employeeId: string, options?: { pin?: string }) => Promise<AttendanceRecord>
+  punchOut: (employeeId: string, options?: { pin?: string; photoDataUrl?: string | null }) => Promise<AttendanceRecord>
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -102,10 +102,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ token: null, tokenExpiresAt: null })
   },
 
-  punchIn: async employeeId => {
+  punchIn: async (employeeId, options) => {
     set({ busyEmployeeId: employeeId })
     try {
-      const record = await api.attendance.punchIn(employeeId)
+      const record = await api.attendance.punchIn(employeeId, options)
       set({ today: await api.attendance.today() })
       return record
     } finally {
@@ -113,10 +113,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  startBreak: async employeeId => {
+  startBreak: async (employeeId, options) => {
     set({ busyEmployeeId: employeeId })
     try {
-      const record = await api.attendance.startBreak(employeeId)
+      const record = await api.attendance.startBreak(employeeId, options)
       set({ today: await api.attendance.today() })
       return record
     } finally {
@@ -124,10 +124,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  endBreak: async employeeId => {
+  endBreak: async (employeeId, options) => {
     set({ busyEmployeeId: employeeId })
     try {
-      const record = await api.attendance.endBreak(employeeId)
+      const record = await api.attendance.endBreak(employeeId, options)
       set({ today: await api.attendance.today() })
       return record
     } finally {
@@ -135,10 +135,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  punchOut: async employeeId => {
+  punchOut: async (employeeId, options) => {
     set({ busyEmployeeId: employeeId })
     try {
-      const record = await api.attendance.punchOut(employeeId)
+      const record = await api.attendance.punchOut(employeeId, options)
       set({ today: await api.attendance.today() })
       return record
     } finally {

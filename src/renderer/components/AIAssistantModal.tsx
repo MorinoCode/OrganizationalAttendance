@@ -5,6 +5,7 @@ import { Bot, RotateCcw, Send, Sparkles, User, X } from "lucide-react"
 
 import { queryAIAssistant } from "../services/aiKnowledge"
 import { Language } from "../types"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 
 interface ChatMessage {
   id: string
@@ -29,6 +30,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
   const [isTyping, setIsTyping] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen)
 
   const currentTimeStr = () => {
     const now = new Date()
@@ -41,26 +43,10 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
     text: t("ai.welcome"),
     time: currentTimeStr(),
     suggestions: [
-      lang === "fa"
-        ? "نحوه ثبت تردد و وقت استراحت در کیوسک چگونه است؟"
-        : lang === "ar"
-          ? "كيف يتم تسجيل الحضور وأوقات الاستراحة في الكشك؟"
-          : "How do attendance punch-in and break tracking work in the Kiosk?",
-      lang === "fa"
-        ? "آیا پرسنل می‌توانند در یک روز چند شیفت کاری ثبت کنند؟"
-        : lang === "ar"
-          ? "هل يمكن للموظف تسجيل أكثر من وردية في نفس اليوم؟"
-          : "Can employees log multiple or split shifts on the same day?",
-      lang === "fa"
-        ? "محاسبه حقوق و اضافه‌کاری چگونه انجام می‌شود؟"
-        : lang === "ar"
-          ? "كيف يتم احتساب الراتب والعمل الإضافي؟"
-          : "How are employee salaries, worked hours, and overtime calculated?",
-      lang === "fa"
-        ? "خروجی فایل اکسل چه مواردی را شامل می‌شود؟"
-        : lang === "ar"
-          ? "ماذا تتضمن ملفات Excel المصدرة؟"
-          : "What is included in the exported Excel workbooks?"
+      t("ai.suggestions.attendance"),
+      t("ai.suggestions.shifts"),
+      t("ai.suggestions.payroll"),
+      t("ai.suggestions.excel")
     ]
   })
 
@@ -125,14 +111,20 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
 
   const modal = (
     <div
-      role="dialog"
-      aria-modal="true"
+      role="presentation"
       onClick={event => {
         if (event.target === event.currentTarget) onClose()
       }}
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-[rgba(6,5,4,0.78)] p-3 sm:p-5 backdrop-blur-md animate-in fade-in duration-200"
     >
-      <div className="panel relative flex h-[min(46rem,calc(100vh-3rem))] w-[94vw] max-w-2xl flex-col overflow-hidden rounded-2xl border border-[rgba(214,171,91,0.38)] bg-[rgba(14,12,10,0.96)] shadow-[0_25px_70px_rgba(0,0,0,0.92),0_0_35px_rgba(214,171,91,0.18)]">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
+        aria-labelledby="ai-assistant-title"
+        className="panel relative flex h-[min(46rem,calc(100vh-3rem))] w-[94vw] max-w-2xl flex-col overflow-hidden rounded-2xl border border-[rgba(214,171,91,0.38)] bg-[rgba(14,12,10,0.96)] shadow-[0_25px_70px_rgba(0,0,0,0.92),0_0_35px_rgba(214,171,91,0.18)]"
+      >
         <div className="h-[2px] w-full bg-gradient-to-r from-transparent via-[rgba(214,171,91,0.85)] to-transparent" />
 
         <div className="flex items-center justify-between border-b border-[color:var(--line)] bg-[rgba(20,17,14,0.7)] px-5 py-4">
@@ -143,9 +135,9 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ isOpen, onCl
             </span>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold tracking-tight text-[#f8efd8]">{t("ai.title")}</h3>
+                <h3 id="ai-assistant-title" className="text-sm font-bold tracking-tight text-[#f8efd8]">{t("ai.title")}</h3>
                 <span className="rounded-full border border-[rgba(70,195,159,0.35)] bg-[rgba(43,166,136,0.15)] px-2 py-0.5 text-[0.62rem] font-bold text-[#78dcbc]">
-                  AI Agent
+                  {t("ai.badge")}
                 </span>
               </div>
               <p className="mt-0.5 text-[0.68rem] text-[#9d9182]">{t("ai.subtitle")}</p>

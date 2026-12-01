@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  Camera,
+  CameraOff,
   CheckCircle2,
   Clock,
   Coffee,
+  KeyRound,
   LogIn,
   Play,
   PlusCircle,
@@ -13,28 +16,22 @@ import {
 } from "lucide-react"
 
 import { FeedbackBanner, FeedbackTone } from "../components/FeedbackBanner"
+import { PinEntryModal } from "../components/PinEntryModal"
+import { useWebcam } from "../hooks/useWebcam"
 import { useAppStore } from "../store/useAppStore"
 import { AttendanceRecord, Language, PublicEmployee } from "../types"
 import { errorKey } from "../services/errors"
 import { formatDuration, formatTime } from "../services/date"
+import { isOpenShift, liveWorkedMinutes, totalBreakMinutes } from "../services/liveAttendance"
 
 interface KioskPunchPageProps {
   onOpenAdmin: () => void
+  isAdmin: boolean
 }
 
-function liveMinutes(record: AttendanceRecord, now: number): number {
-  if (!record.punchInAt) return 0
-  const end = record.punchOutAt ?? now
-  const gross = Math.max(0, Math.floor((end - record.punchInAt) / 60000))
-  let totalBreak = record.breakMinutes
-  const activeBreak = record.breaks?.find(b => b.breakEndAt === null)
-  if (activeBreak) {
-    totalBreak += Math.max(0, Math.floor((now - activeBreak.breakStartAt) / 60000))
-  }
-  return Math.max(0, gross - totalBreak)
-}
+type KioskAction = "punch_in" | "start_break" | "end_break" | "punch_out"
 
-export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) => {
+export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin, isAdmin }) => {
   const { t, i18n } = useTranslation()
   const lang = (i18n.language || "ar") as Language
 
@@ -52,7 +49,10 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
+  const [pendingAction, setPendingAction] = useState<KioskAction | null>(null)
+  const [pinError, setPinError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const webcam = useWebcam(employees.length > 0)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 15000)
@@ -91,7 +91,7 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
     () => (selected ? todayRecords.filter(item => item.employeeId === selected.id) : []),
     [selected, todayRecords]
   )
-  const activeRecord = selectedRecords.find(item => !item.punchOutAt)
+  const activeRecord = selectedRecords.find(isOpenShift)
   const latestRecord = selectedRecords[0]
   const record = activeRecord || latestRecord
   const completedRecords = useMemo(
@@ -102,73 +102,88 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
     () => completedRecords.reduce((sum, r) => sum + r.netMinutes, 0),
     [completedRecords]
   )
-  const activeBreakMinutes = useMemo(() => {
-    if (!activeRecord) return 0
-    const ongoing = activeRecord.breaks?.find(b => b.breakEndAt === null)
-    return ongoing ? Math.max(0, Math.floor((now - ongoing.breakStartAt) / 60000)) : 0
-  }, [activeRecord, now])
-
   const totalBreakToday = useMemo(
-    () => selectedRecords.reduce((sum, r) => sum + r.breakMinutes, 0) + activeBreakMinutes,
-    [selectedRecords, activeBreakMinutes]
+    () => totalBreakMinutes(selectedRecords, now),
+    [selectedRecords, now]
   )
+  const liveNetToday = completedNetToday + (activeRecord ? liveWorkedMinutes(activeRecord, now) : 0)
 
   const hoursUnit = t("common.hours")
   const minutesUnit = t("common.minutes")
 
-  const runAction = async (action: () => Promise<void>) => {
+  const executeAction = async (action: KioskAction, pin?: string): Promise<boolean> => {
+    if (!selected) return false
     try {
-      await action()
-    } catch (caught) {
-      setFeedback({ tone: "error", message: t(errorKey(caught)) })
-    }
-  }
-
-  const handlePunchIn = () =>
-    selected &&
-    runAction(async () => {
-      const created = await punchIn(selected.id)
-      setFeedback({
-        tone: created.lateMinutes > 0 ? "info" : "success",
-        message:
-          created.lateMinutes > 0
-            ? t("kiosk.lateSuccess", {
-              time: formatTime(created.punchInAt, lang),
-              minutes: created.lateMinutes
-            })
-            : t("kiosk.punchInSuccess", { time: formatTime(created.punchInAt, lang) })
-      })
-    })
-
-  const handleToggleBreak = () =>
-    selected &&
-    runAction(async () => {
-      if (record?.status === "on_break") {
-        const updated = await endBreak(selected.id)
+      if (action === "punch_in") {
+        const photoDataUrl = webcam.capturePhoto()
+        const created = await punchIn(selected.id, { pin, photoDataUrl })
+        setFeedback({
+          tone: created.lateMinutes > 0 ? "info" : "success",
+          message:
+            created.lateMinutes > 0
+              ? t("kiosk.lateSuccess", {
+                time: formatTime(created.punchInAt, lang),
+                minutes: created.lateMinutes
+              })
+              : t("kiosk.punchInSuccess", { time: formatTime(created.punchInAt, lang) })
+        })
+      } else if (action === "start_break") {
+        const updated = await startBreak(selected.id, { pin })
+        const last = updated.breaks[updated.breaks.length - 1]
+        setFeedback({
+          tone: "info",
+          message: t("kiosk.breakStartSuccess", { time: formatTime(last?.breakStartAt ?? Date.now(), lang) })
+        })
+      } else if (action === "end_break") {
+        const updated = await endBreak(selected.id, { pin })
         const last = updated.breaks[updated.breaks.length - 1]
         setFeedback({
           tone: "info",
           message: t("kiosk.breakEndSuccess", { time: formatTime(last?.breakEndAt ?? Date.now(), lang) })
         })
       } else {
-        const updated = await startBreak(selected.id)
-        const last = updated.breaks[updated.breaks.length - 1]
+        const photoDataUrl = webcam.capturePhoto()
+        const updated = await punchOut(selected.id, { pin, photoDataUrl })
         setFeedback({
-          tone: "info",
-          message: t("kiosk.breakStartSuccess", { time: formatTime(last?.breakStartAt ?? Date.now(), lang) })
+          tone: "success",
+          message: t("kiosk.punchOutSuccess", { hours: formatDuration(updated.netMinutes, t("common.hours"), t("common.minutes")) })
         })
       }
-    })
+      return true
+    } catch (caught) {
+      const msg = t(errorKey(caught))
+      if (pendingAction) {
+        setPinError(msg)
+      } else {
+        setFeedback({ tone: "error", message: msg })
+      }
+      return false
+    }
+  }
 
-  const handlePunchOut = () =>
-    selected &&
-    runAction(async () => {
-      const updated = await punchOut(selected.id)
-      setFeedback({
-        tone: "success",
-        message: t("kiosk.punchOutSuccess", { hours: formatDuration(updated.netMinutes, t("common.hours"), t("common.minutes")) })
-      })
-    })
+  const triggerAction = (action: KioskAction) => {
+    if (!selected || isBusy) return
+    if (selected.hasPin) {
+      setPinError(null)
+      setPendingAction(action)
+      return
+    }
+    void executeAction(action)
+  }
+
+  const handlePunchIn = () => triggerAction("punch_in")
+
+  const handleToggleBreak = () => triggerAction(record?.status === "on_break" ? "end_break" : "start_break")
+
+  const handlePunchOut = () => triggerAction("punch_out")
+
+  const actionLabel = (action: KioskAction | null) => {
+    if (action === "punch_in") return t("kiosk.startShift")
+    if (action === "start_break") return t("kiosk.takeBreak")
+    if (action === "end_break") return t("kiosk.endBreak")
+    if (action === "punch_out") return t("kiosk.finishShift")
+    return ""
+  }
 
   const statusChip = (item?: AttendanceRecord) => {
     if (!item) {
@@ -268,7 +283,7 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
             ) : (
               filtered.map(employee => {
                 const employeeRecords = todayRecords.filter(item => item.employeeId === employee.id)
-                const active = employeeRecords.find(item => !item.punchOutAt)
+                const active = employeeRecords.find(isOpenShift)
                 const employeeRecord = active || employeeRecords[0]
                 const isSelected = selected?.id === employee.id
                 return (
@@ -295,8 +310,11 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
                         {employee.fullName.slice(0, 1)}
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate text-[0.82rem] font-semibold text-[#f0e9df]">
-                          {employee.fullName}
+                        <span className="flex items-center gap-1.5 truncate text-[0.82rem] font-semibold text-[#f0e9df]">
+                          <span className="truncate">{employee.fullName}</span>
+                          {employee.hasPin && (
+                            <KeyRound className="h-3 w-3 shrink-0 text-[#d6ab5b]/80" aria-hidden />
+                          )}
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-[0.66rem] font-medium text-[#8d8275]">
                           <span className="font-mono text-[#c08f38]">{employee.employeeCode}</span>
@@ -319,6 +337,41 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
 
         {/* ---- shift console --------------------------------------------- */}
         <section className="panel flex min-h-[34rem] flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-[color:var(--line)] bg-[rgba(11,10,8,0.5)] px-6 py-2.5">
+            <div className="flex items-center gap-2 text-[0.7rem] text-[#9d9182]">
+              {webcam.status === "ready" ? (
+                <>
+                  <Camera className="h-3.5 w-3.5 text-[#78dcbc]" aria-hidden />
+                  <span className="text-[#c8beaf]">{t("kiosk.cameraReady")}</span>
+                </>
+              ) : webcam.status === "initializing" ? (
+                <>
+                  <Camera className="h-3.5 w-3.5 animate-pulse text-[#d6ab5b]" aria-hidden />
+                  <span>{t("kiosk.cameraStarting")}</span>
+                </>
+              ) : (
+                <>
+                  <CameraOff className="h-3.5 w-3.5 text-[#7b7063]" aria-hidden />
+                  <span>{t("kiosk.cameraUnavailable")}</span>
+                </>
+              )}
+            </div>
+            <div className="relative h-9 w-12 overflow-hidden rounded-lg border border-[color:var(--line)] bg-[#090807]">
+              <video
+                ref={webcam.videoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`h-full w-full -scale-x-100 object-cover ${webcam.status === "ready" ? "opacity-100" : "opacity-0"}`}
+              />
+              {webcam.status !== "ready" && (
+                <span className="absolute inset-0 grid place-items-center text-[#5c5349]">
+                  <CameraOff className="h-3.5 w-3.5" aria-hidden />
+                </span>
+              )}
+            </div>
+          </div>
+
           {selected ? (
             <>
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[color:var(--line)] px-7 py-6">
@@ -352,7 +405,7 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
                 </div>
                 <p className="eyebrow hidden sm:flex">
                   <Timer className="h-3.5 w-3.5" aria-hidden />
-                  {record && !record.punchOutAt ? t("kiosk.liveTimer") : t("attendance.netHours")}
+                  {record && isOpenShift(record) ? t("kiosk.liveTimer") : t("attendance.netHours")}
                 </p>
               </div>
 
@@ -361,35 +414,44 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
                   {
                     label: t("attendance.inTime"),
                     value: formatTime(record?.punchInAt, lang),
+                    minutes: undefined,
+                    testId: "kiosk-in",
                     icon: <Clock className="h-3.5 w-3.5" aria-hidden />,
                     tone: "text-[#78dcbc]"
                   },
                   {
                     label: t("attendance.breakMinutes"),
                     value: String(totalBreakToday),
+                    minutes: totalBreakToday,
+                    testId: "kiosk-break",
                     icon: <Coffee className="h-3.5 w-3.5" aria-hidden />,
                     tone: "text-[#e6b276]"
                   },
                   {
                     label: t("attendance.outTime"),
                     value: formatTime(record?.punchOutAt, lang),
+                    minutes: undefined,
+                    testId: "kiosk-out",
                     icon: <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />,
                     tone: "text-[#e6c98a]"
                   },
                   {
                     label: activeRecord ? t("kiosk.liveTimer") : t("attendance.netHours"),
                     value: selectedRecords.length > 0
-                      ? formatDuration(
-                          completedNetToday + (activeRecord ? liveMinutes(activeRecord, now) : 0),
-                          hoursUnit,
-                          minutesUnit
-                        )
+                      ? formatDuration(liveNetToday, hoursUnit, minutesUnit)
                       : "-",
+                    minutes: selectedRecords.length > 0 ? liveNetToday : undefined,
+                    testId: "kiosk-net",
                     icon: <Timer className="h-3.5 w-3.5" aria-hidden />,
                     tone: "text-[#c2a3d8]"
                   }
                 ].map(metric => (
-                  <div key={metric.label} className="bg-[rgba(20,17,13,0.92)] px-5 py-4">
+                  <div
+                    key={metric.label}
+                    data-testid={metric.testId}
+                    data-minutes={metric.minutes}
+                    className="bg-[rgba(20,17,13,0.92)] px-5 py-4"
+                  >
                     <span className="flex items-center gap-1.5 text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-[#8d8275]">
                       {metric.icon}
                       {metric.label}
@@ -474,7 +536,7 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
               </p>
               <button type="button" onClick={onOpenAdmin} className="btn btn-ghost relative">
                 <LogIn className="h-4 w-4 text-[#46c39f]" aria-hidden />
-                <span>{t("admin.login")}</span>
+                <span>{t(isAdmin ? "admin.dashboard" : "admin.login")}</span>
               </button>
               <span className="relative mt-10 flex items-center gap-2 text-[0.62rem] font-semibold uppercase tracking-[0.16em] text-[#5c5349]">
                 <span className="h-px w-6 bg-[rgba(214,171,91,0.35)]" aria-hidden />
@@ -485,6 +547,30 @@ export const KioskPunchPage: React.FC<KioskPunchPageProps> = ({ onOpenAdmin }) =
           )}
         </section>
       </div>
+
+      <PinEntryModal
+        isOpen={Boolean(selected && pendingAction)}
+        employeeName={selected?.fullName ?? ""}
+        employeeCode={selected?.employeeCode ?? ""}
+        actionLabel={actionLabel(pendingAction)}
+        busy={isBusy}
+        errorMessage={pinError}
+        onClearError={() => setPinError(null)}
+        onConfirm={pin => {
+          if (!pendingAction) return
+          void executeAction(pendingAction, pin).then(ok => {
+            if (ok) {
+              setPendingAction(null)
+              setPinError(null)
+            }
+          })
+        }}
+        onCancel={() => {
+          if (isBusy) return
+          setPendingAction(null)
+          setPinError(null)
+        }}
+      />
     </div>
   )
 }

@@ -5,6 +5,7 @@ import { CheckCircle2, Download, MessageCircle, Printer, X } from "lucide-react"
 import { formatDate, formatDateTime, formatDuration } from "../services/date"
 import { formatMoney } from "../services/money"
 import { CompanySettings, Employee, Language, Payslip } from "../types"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 
 interface PayslipPreviewModalProps {
   payslip: Payslip | null
@@ -29,6 +30,7 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
 }) => {
   const { t, i18n } = useTranslation()
   const lang = (i18n.language || "ar") as Language
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen)
 
   useEffect(() => {
     if (!isOpen) return
@@ -51,9 +53,11 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="payslip-preview-title"
+        tabIndex={-1}
         data-testid="payslip-preview"
         data-payslip-id={payslip.id}
         data-payslip-number={payslip.number}
@@ -160,7 +164,7 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
               <div>
                 <span className="mb-0.5 block text-[0.68rem] text-slate-500">{t("payroll.period")}</span>
                 <span className="whitespace-nowrap font-mono text-[0.68rem] font-medium text-slate-800" dir="ltr">
-                  {payslip.periodStart} → {payslip.periodEnd}
+                  {formatDate(payslip.periodStart, lang)} → {formatDate(payslip.periodEnd, lang)}
                 </span>
               </div>
             </div>
@@ -208,11 +212,6 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
                     <tr>
                       <td className="p-2.5 text-rose-600">
                         {t("payroll.deductions")}
-                        {payslip.unpaidLeaveDays > 0 && (
-                          <span className="ms-1.5 text-[0.68rem] text-slate-500">
-                            ({payslip.unpaidLeaveDays} {t("payroll.unpaidLeaveDays")})
-                          </span>
-                        )}
                       </td>
                       <td className="p-2.5 text-center font-mono">-</td>
                       <td className="p-2.5 text-end font-mono font-bold text-rose-600">

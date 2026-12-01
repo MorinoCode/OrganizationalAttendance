@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import {
   Edit3,
   FileSpreadsheet,
+  KeyRound,
   Loader2,
   Plus,
   Power,
@@ -20,6 +21,7 @@ import { CompanySettings, Employee, SalaryType } from "../types"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { EmployeeReportModal } from "../components/EmployeeReportModal"
 import { FeedbackBanner, FeedbackTone } from "../components/FeedbackBanner"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 
 interface EmployeesPageProps {
   settings: CompanySettings
@@ -34,6 +36,9 @@ interface EmployeeFormState {
   department: string
   salaryType: SalaryType
   baseRate: string
+  pin: string
+  clearPin: boolean
+  hasPin: boolean
 }
 
 const emptyForm = (): EmployeeFormState => ({
@@ -42,7 +47,10 @@ const emptyForm = (): EmployeeFormState => ({
   phone: "",
   department: "",
   salaryType: "fixed_monthly",
-  baseRate: "0"
+  baseRate: "0",
+  pin: "",
+  clearPin: false,
+  hasPin: false
 })
 
 const SALARY_TYPES: SalaryType[] = ["fixed_monthly", "hourly", "daily", "custom"]
@@ -58,6 +66,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
   const [deletingBusy, setDeletingBusy] = useState(false)
   const [reporting, setReporting] = useState<Employee | null>(null)
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(form))
 
   useEffect(() => {
     if (!form) return
@@ -95,10 +104,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
   }, [load])
 
   const openAdd = () => {
+    setFeedback(null)
     setForm({ ...emptyForm(), baseRate: toInputValue(0, settings.currencyDecimals) })
   }
 
   const openEdit = (employee: Employee) => {
+    setFeedback(null)
     setForm({
       id: employee.id,
       fullName: employee.fullName,
@@ -106,13 +117,21 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
       phone: employee.phone,
       department: employee.department,
       salaryType: employee.salaryType,
-      baseRate: toInputValue(employee.baseRateMinor, settings.currencyDecimals)
+      baseRate: toInputValue(employee.baseRateMinor, settings.currencyDecimals),
+      pin: "",
+      clearPin: false,
+      hasPin: employee.hasPin
     })
   }
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!form) return
+    const trimmedPin = form.pin.trim()
+    if (trimmedPin && !/^\d{4}$/.test(trimmedPin)) {
+      setFeedback({ tone: "error", message: t("errors.invalid_employee_pin") })
+      return
+    }
     setSaving(true)
     try {
       await api.employees.save({
@@ -122,7 +141,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
         phone: form.phone,
         department: form.department,
         salaryType: form.salaryType,
-        baseRateMinor: fromInputValue(form.baseRate, settings.currencyDecimals)
+        baseRateMinor: fromInputValue(form.baseRate, settings.currencyDecimals),
+        pin: form.pin,
+        clearPin: form.clearPin
       })
       setForm(null)
       setFeedback({ tone: "success", message: t("settings.savedSuccess") })
@@ -171,7 +192,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
 
   return (
     <div className="space-y-6">
-      {feedback && <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} />}
+      {feedback && !form && <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} />}
 
       <div className="panel flex flex-wrap items-center justify-between gap-4 px-6 py-5">
         <div>
@@ -254,7 +275,16 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
                       </span>
                       <span>{employee.fullName}</span>
                     </td>
-                    <td className="font-mono text-[#d6ab5b]">{employee.employeeCode}</td>
+                    <td className="font-mono text-[#d6ab5b]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{employee.employeeCode}</span>
+                        {employee.hasPin && (
+                          <span title={t("employees.pinSet")}>
+                            <KeyRound className="h-3.5 w-3.5 text-[#78dcbc]" aria-hidden />
+                          </span>
+                        )}
+                      </span>
+                    </td>
                     <td className="max-w-[11rem] truncate text-[#c0b4a3]" title={employee.department || undefined}>
                       {employee.department || "-"}
                     </td>
@@ -266,7 +296,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
                     <td className="whitespace-nowrap font-mono font-semibold text-[#78dcbc]">
                       {toInputValue(employee.baseRateMinor, settings.currencyDecimals)} {settings.currency}
                     </td>
-                    <td className="whitespace-nowrap font-mono text-xs text-[#8d8275]">{employee.phone || "-"}</td>
+                    <td dir="ltr" className="whitespace-nowrap text-start font-mono text-xs text-[#8d8275]">
+                      {employee.phone || "-"}
+                    </td>
                     <td>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-[0.7rem] font-semibold ${
@@ -311,15 +343,17 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
                         >
                           <Power className="h-3.5 w-3.5" aria-hidden />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleting(employee)}
-                          title={t("employees.deletePermanent")}
-                          aria-label={t("employees.deletePermanent")}
-                          className="grid h-8 w-8 place-items-center rounded-lg border border-[rgba(200,95,78,0.3)] bg-[rgba(200,95,78,0.1)] text-[#e9a094] transition-colors hover:bg-[rgba(200,95,78,0.22)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                        </button>
+                        {!employee.hasHistory && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleting(employee)}
+                            title={t("employees.deletePermanent")}
+                            aria-label={t("employees.deletePermanent")}
+                            className="grid h-8 w-8 place-items-center rounded-lg border border-[rgba(200,95,78,0.3)] bg-[rgba(200,95,78,0.1)] text-[#e9a094] transition-colors hover:bg-[rgba(200,95,78,0.22)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -341,9 +375,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
           }}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="employee-form-title"
+            tabIndex={-1}
             className="custom-scrollbar panel max-h-[90vh] w-full max-w-lg overflow-y-auto p-6"
           >
             <div className="flex items-center justify-between border-b border-[color:var(--line)] pb-4">
@@ -360,6 +396,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
               </button>
             </div>
 
+            {feedback && (
+              <div className="mt-4">
+                <FeedbackBanner tone={feedback.tone} message={feedback.message} onClose={() => setFeedback(null)} inline />
+              </div>
+            )}
             <form onSubmit={handleSave} className="mt-6 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="employee-name">
@@ -439,19 +480,64 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ settings, onSessio
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="employee-phone">
-                  {t("employees.phone")}
-                </label>
-                <input
-                  id="employee-phone"
-                  type="tel"
-                  value={form.phone}
-                  onChange={event => setForm({ ...form, phone: event.target.value })}
-                  placeholder="+965 ..."
-                  dir="ltr"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="employee-phone">
+                    {t("employees.phone")}
+                  </label>
+                  <input
+                    id="employee-phone"
+                    type="tel"
+                    value={form.phone}
+                    onChange={event => setForm({ ...form, phone: event.target.value })}
+                    placeholder="+965 ..."
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2.5 font-mono text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-400" htmlFor="employee-pin">
+                      {t("employees.kioskPin")}
+                    </label>
+                    {form.hasPin && !form.clearPin && (
+                      <span className="rounded bg-[rgba(70,195,159,0.14)] px-1.5 py-0.5 text-[0.65rem] text-[#78dcbc]">
+                        {t("employees.pinSet")}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    id="employee-pin"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    disabled={form.clearPin}
+                    value={form.pin}
+                    onChange={event => {
+                      const digits = event.target.value
+                        .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660))
+                        .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06f0))
+                        .replace(/\D/g, "")
+                        .slice(0, 4)
+                      setForm({ ...form, pin: digits })
+                    }}
+                    placeholder={form.hasPin && !form.clearPin ? "••••" : "1234"}
+                    dir="ltr"
+                    className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2.5 font-mono text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none disabled:opacity-50"
+                  />
+                  <p className="mt-1 text-[0.66rem] text-[#8d8275]">{t("employees.kioskPinHint")}</p>
+                  {form.hasPin && (
+                    <label className="mt-1.5 flex items-center gap-2 text-[0.7rem] text-[#c0b4a3]">
+                      <input
+                        type="checkbox"
+                        checked={form.clearPin}
+                        onChange={event => setForm({ ...form, clearPin: event.target.checked, pin: event.target.checked ? "" : form.pin })}
+                        className="rounded border-[color:var(--line)] bg-transparent accent-[#d6ab5b]"
+                      />
+                      <span>{t("employees.clearPin")}</span>
+                    </label>
+                  )}
+                </div>
               </div>
 
               <div className="flex gap-2.5 border-t border-[color:var(--line)] pt-4">

@@ -47,7 +47,7 @@ flowchart TB
     subgraph Renderer[Renderer - Chromium]
         APP[App.tsx<br/>bootstrap، قفل خودکار]
         STORE[store/useAppStore.ts<br/>Zustand]
-        PAGES[pages/*<br/>Kiosk / Dashboard / Employees / Reports / Leaves / Payroll / Settings]
+        PAGES[pages/*<br/>Kiosk / Dashboard / Employees / Reports / Payroll / Settings]
         COMP[components/*<br/>PayslipPreviewModal / DashboardOverview / AdminPasscodeModal ...]
         SRV[services/*<br/>api، date، money، payroll، excel، errors]
         I18N[i18n/locales/{ar,en,fa}.json]
@@ -103,7 +103,7 @@ flowchart TB
 | `db/repositories.cjs` | تمام پرس‌وجوها و قواعد کسب‌وکار داده (تنها جایی که SQL نوشته می‌شود) |
 | `backup.cjs` | ساخت/اعتبارسنجی/نوشتن اتمیک پشتیبان، بازیابی، پشتیبان خودکار با نگه‌داری ۳۰ نسخه |
 | `lib/auth.cjs` | هش scrypt، ساخت/خواندن/ابطال نشست در حافظه |
-| `lib/time.cjs` | کلید تاریخ محلی، مرزهای روز، محاسبهٔ دقایق، اضافه‌کار، روزهای مرخصی |
+| `lib/time.cjs` | کلید تاریخ محلی، مرزهای روز، محاسبهٔ دقایق، اضافه‌کار |
 | `lib/errors.cjs` | `appError(code)` و تبدیل امن خطا به پاسخ IPC |
 | `lib/validate.cjs` | اعتبارسنجی ورودی‌ها (رشته، عدد، تاریخ، شمارهٔ تلفن، مبلغ) |
 
@@ -116,12 +116,12 @@ flowchart TB
 | `services/api.ts` | پل تایپ‌شده روی `window.api`، مدیریت توکن، تشخیص نبود محیط دسکتاپ (`electron_required`) |
 | `services/date.ts` | تاریخ محلی (بدون UTC)، قالب‌بندی تاریخ/ساعت بر اساس زبان، تقویم میلادی |
 | `services/money.ts` | تبدیل مبلغ ماژور/مینور، قالب‌بندی با تعداد اعشار واحد پول |
-| `services/payroll.ts` | توابع خالص حقوق: نرخ روزانه/ساعتی، پیشنهاد حقوق پایه، اضافه‌کار، کسر مرخصی بدون حقوق، خالص |
+| `services/payroll.ts` | توابع خالص حقوق: نرخ روزانه/ساعتی، پیشنهاد حقوق پایه، اضافه‌کار، خالص |
 | `services/excel.ts` | خروجی اکسل با جهت شیت بر اساس زبان |
 | `services/errors.ts` | تبدیل کد خطا به کلید ترجمه |
-| `pages/*` | کیوسک، داشبورد، کارمندان، گزارش تردد، مرخصی، حقوق، تنظیمات. صفحهٔ کیوسک با هر بار نمایش و سپس هر ۶۰ ثانیه فهرست عمومی کارمندان و رکوردهای امروز را تازه می‌کند |
+| `pages/*` | کیوسک، داشبورد، کارمندان، گزارش تردد، حقوق، تنظیمات. صفحهٔ کیوسک با هر بار نمایش و سپس هر ۶۰ ثانیه فهرست عمومی کارمندان و رکوردهای امروز را تازه می‌کند |
 | `components/*` | هدر (شامل انتخاب زبان و ساعت سیستم)، مودال رمز، راه‌اندازی اولیه (دارای سوئیچر زبان سه‌گانه)، اصلاح تردد، گزارش کارمند، تأیید، نوار پیام |
-| `i18n/locales/*.json` | کاتالوگ کامل سه زبان (۲۷۰ کلید هم‌ساختار) |
+| `i18n/locales/*.json` | کاتالوگ کامل سه زبان با کلیدهای هم‌ساختار |
 
 ---
 
@@ -137,7 +137,6 @@ flowchart TB
 | کارمندان | `employees:public` (فقط نام/کد/بخش)، `employees:list/save/set-active/delete` | ✔ |
 | تردد | `attendance:today`, `punch-in`, `start-break`, `end-break`, `punch-out` (کیوسک) | – |
 | تردد مدیریتی | `attendance:list`, `attendance:aggregate`, `attendance:correct`, `attendance:delete` | ✔ |
-| مرخصی | `leaves:list/save/delete/unpaid-days` | ✔ |
 | حقوق | `payslips:list/save/set-signed/delete` | ✔ |
 | رویدادها | `audit:list` | ✔ |
 | پشتیبان | `backup:export`, `backup:restore` | ✔ |
@@ -181,7 +180,6 @@ erDiagram
     company_settings ||--o{ employees : configures
     employees ||--o{ attendance_records : has
     attendance_records ||--o{ break_logs : contains
-    employees ||--o{ leaves : takes
     employees ||--o{ payslips : receives
 ```
 
@@ -203,7 +201,7 @@ erDiagram
 
 `id (TEXT PK), employee_id (FK → employees, ON DELETE CASCADE), record_date (YYYY-MM-DD), punch_in_at (epoch ms), punch_out_at (epoch ms | NULL), break_minutes, net_minutes, status, notes, created_at, updated_at`
 
-- `UNIQUE (employee_id, record_date)` → **یک شیفت در روز**؛ کلاس کامل باگ «رکورد دوم پنهان» را حذف می‌کند.
+- چند شیفت در یک روز مجاز است؛ هر شیفت رکورد مستقل با ورود/خروج خود دارد و گزارش‌ها روز کاری را یکتا می‌شمارند.
 - `status ∈ {present, on_break, completed, absent}`؛ شیفت باز = `punch_out_at IS NULL`.
 - زمان‌ها **epoch میلی‌ثانیه** هستند؛ `record_date` از **تاریخ محلی** ساخته می‌شود نه UTC.
 - `net_minutes` همیشه در Main و معمولاً از دل همان تراکنش محاسبه می‌شود.
@@ -212,34 +210,31 @@ erDiagram
 
 `id (TEXT PK), attendance_id (FK → attendance_records, ON DELETE CASCADE), break_start_at, break_end_at (NULL = باز), duration_minutes`
 
-### ۶.۵. `leaves`
+### ۶.۵. `payslips`
 
-`id, employee_id (FK), leave_type ∈ {paid, unpaid, sick, emergency}, start_date, end_date, days, is_paid, reason, created_at, updated_at`
+`id, number (UNIQUE, PS-YYYY-NNNN), employee_id, employee_name, employee_code, department, salary_type, base_rate_minor, period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes, base_salary_minor, overtime_amount_minor, bonuses_minor, deductions_minor, net_amount_minor, payment_date, payment_method ∈ {cash, bank_transfer, cheque, knet}, notes, is_signed, signed_at, created_at, updated_at`
 
-- `days` شامل هر دو سر بازه است (`inclusiveDayCount`).
-- مرخصی بدون حقوق در محاسبهٔ حقوق از نرخ روزانه کسر می‌شود (فقط برای حقوق ماهانه ثابت).
-
-### ۶.۶. `payslips`
-
-`id, number (UNIQUE, PS-YYYY-NNNN), employee_id, employee_name, employee_code, department, salary_type, base_rate_minor, period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes, unpaid_leave_days, base_salary_minor, overtime_amount_minor, bonuses_minor, deductions_minor, net_amount_minor, payment_date, payment_method ∈ {cash, bank_transfer, cheque, knet}, notes, is_signed, signed_at, created_at, updated_at`
+- ویرایش یا حذف فیش امضاشده تا زمانی که مدیر امضا را لغو نکند رد می‌شود (`payslip_signed_locked`) تا سند پرداخت تأییدشده بی‌سر‌و‌صدا تغییر نکند.
 
 - نام و کد کارمند در فیش **کپی** می‌شود تا سند پرداخت پس از تغییر نام هم معتبر بماند.
 - `net_amount_minor` در Main محاسبه می‌شود؛ مقدار ارسالی کلاینت دور ریخته می‌شود.
 - شمارهٔ فیش در همان تراکنش ذخیره ساخته می‌شود (`PS-YYYY-NNNN`، بدون شکاف، بدون استفادهٔ دوباره از شماره).
 - برای هر (کارمند، دوره) فقط **یک** فیش مجاز است؛ درخواست دوم با `payslip_period_exists` رد می‌شود تا پرداخت دوباره رخ ندهد و مسیر درست، ویرایش همان فیش است.
 
-### ۶.۷. `audit_logs`
+### ۶.۶. `audit_logs`
 
 `id (INTEGER PK AUTOINCREMENT), at, actor, entity, entity_id, action, details`
 
-ثبت رویدادهای حساس: ورود، تغییر رمز، ذخیره/حذف کارمند، اصلاح یا حذف تردد، مرخصی، فیش، بازیابی پشتیبان.
+ثبت رویدادهای حساس: ورود، تغییر رمز، ذخیره/حذف کارمند، اصلاح یا حذف تردد، فیش، بازیابی پشتیبان. این نسخه صفحهٔ جداگانه‌ای برای نمایش Audit Logs ندارد.
 
-### ۶.۸. نسخه‌بندی Schema
+### ۶.۷. نسخه‌بندی Schema
 
-- نسخه در `PRAGMA user_version` نگه داشته می‌شود؛ نسخهٔ فعلی **۲**.
+- نسخه در `PRAGMA user_version` نگه داشته می‌شود؛ نسخهٔ فعلی **۶**.
 - هر مایگریشن در یک تراکنش `BEGIN IMMEDIATE … COMMIT` اجرا می‌شود و در صورت خطا `ROLLBACK`.
 - **v1**: ساخت کامل جداول و ایندکس‌ها + ردیف پیش‌فرض تنظیمات.
-- **v2**: تضمین وجود `audit_logs` و بازسازی جدول `payslips` به شکل نهایی (`signed_at`، حذف قید یکتایی دوره و پیش‌فرض «امضاشده») تا پایگاه‌داده‌های ساخته‌شده با نسخهٔ قبلی هم بدون از دست رفتن داده کار کنند.
+- **v2**: تضمین وجود `audit_logs` و بازسازی جدول `payslips` با `signed_at`.
+- **v3–v5**: افزودن تنظیمات شیفت/مهلت/روزهای کاری، ستون‌های تاخیر/خروج زودتر و بازسازی `attendance_records` برای چند شیفت در روز.
+- **v6**: حذف کامل جدول `leaves` و ستون `unpaid_leave_days`؛ مایگریشن‌های قدیمی برای ارتقای پایگاه‌داده‌های موجود دست‌نخورده می‌مانند.
 - اگر `user_version` بزرگ‌تر از نسخهٔ برنامه باشد، برنامه با خطای واضح بالا نمی‌آید (جلوگیری از خرابی داده).
 
 ---
@@ -254,9 +249,8 @@ erDiagram
 | ورود تکراری روی شیفت باز | همان رکورد برگردانده می‌شود (idempotent) | امکان رکورد تکراری |
 | اضافه‌کار | `net_minutes - default_daily_hours*60` (از **تنظیمات**)، ضریب `overtime_multiplier` | `defaultDailyHours` خوانده نمی‌شد |
 | حقوق بدون داده | هشدار «سجلی در این دوره نیست» همیشه نمایش داده می‌شود؛ روز و ساعت هرگز فرض نمی‌شود. برای کارمند ساعتی/روزانه مبلغ صفر است و برای کارمند ماهانه فقط حقوق پایهٔ قراردادی (بدون اضافه‌کار جعلی) | `records.length \|\| 26` و `daysCount*8` |
-| حذف کارمند | اگر تردد/مرخصی/فیش داشته باشد → `employee_has_history` | فیش‌های حقوقی (سند پرداخت) پاک می‌شدند |
+| حذف کارمند | اگر تردد/فیش داشته باشد → `employee_has_history` و دکمهٔ حذف در UI پنهان می‌شود | فیش‌های حقوقی (سند پرداخت) پاک می‌شدند |
 | اصلاح دستی تردد | `correctAttendance` مقادیر را اعتبارسنجی، `net_minutes` را بازمحاسبه و در `audit_logs` ثبت می‌کند | وجود نداشت |
-| مرخصی | روزهای شامل + کسر از حقوق ماهانه | فقط type و کلید ترجمه وجود داشت |
 | انتخاب کارمند در صفحهٔ حقوق | دیالوگ «إنشاء كشف راتب» همیشه با همان کارمندی باز می‌شود که در فیلتر صفحه انتخاب شده (و اگر فیلتر روی «همه» باشد، اولین کارمند فعال) | پیش از این همیشه اولین کارمند فعال باز می‌شد و ممکن بود مبلغ نفر دیگری نمایش داده شود |
 | چاپ فیش | `print:payslip` و `print:payslip-pdf` در Main با `webContents.print` / `printToPDF` | کد مرده بود |
 
@@ -282,8 +276,8 @@ erDiagram
 
 ## ۱۰. چندزبانه
 
-- سه فایل `src/renderer/i18n/locales/{ar,en,fa}.json` با **۲۷۰ کلید هم‌ساختار**.
-- هیچ متن قابل‌ترجمه‌ای در JSX هاردکد نشده؛ تنها استثنا نام زبان‌ها در منوی انتخاب زبان («العربية»، «فارسی») که عمداً به زبان خودشان نوشته می‌شوند.
+- سه فایل `src/renderer/i18n/locales/{ar,en,fa}.json` با کلیدهای هم‌ساختار.
+- متن‌های رابط از کاتالوگ i18n می‌آیند؛ استثناها نام زبان‌ها در منوی انتخاب زبان («العربية»، «فارسی») و داده‌های ثابت راهنما هستند که عمداً به زبان خودشان نوشته می‌شوند.
 - جهت صفحه در `i18n/config.ts` (تابع `setAppLanguage`) تعیین و روی `<html dir>` و `<html lang>` اعمال می‌شود؛ انگلیسی LTR و عربی/فارسی RTL.
 - خطاهای پروسس اصلی با **کد** منتقل می‌شوند و در Renderer به کلید ترجمه نگاشت می‌شوند (`services/errors.ts`).
 - خروجی اکسل جهت شیت را از زبان فعال می‌گیرد (قبلاً همیشه RTL بود).
@@ -296,9 +290,9 @@ erDiagram
 {
   "app": "hozor-ghiab",
   "formatVersion": 1,
-  "schemaVersion": 2,
+  "schemaVersion": 6,
   "exportedAt": "2026-11-25T…",
-  "data": { "settings": {}, "employees": [], "attendance": [], "leaves": [], "payslips": [] }
+  "data": { "settings": {}, "employees": [], "attendance": [], "payslips": [] }
 }
 ```
 
@@ -325,9 +319,8 @@ erDiagram
 
 - `tests/time.test.ts` — تاریخ محلی (شامل رگرسیون نیمه‌شب UTC)، مرز روز، دقایق، اضافه‌کار.
 - `tests/money.test.ts` — تبدیل minor units، سه اعشار KWD، گرد کردن، خطای شناور.
-- `tests/payroll.test.ts` — نرخ روزانه/ساعتی، حقوق هر سه نوع، اضافه‌کار، کسر مرخصی، خالص، حالت بدون داده.
-- `tests/database.test.ts` — رویِ `:memory:`: کسر استراحت در `punchOut`، جلوگیری از رکورد دوم، idempotent بودن ورود، خطاهای استراحت، اصلاح دستی، تجمیع، گارد حذف کارمند، یکتایی کد پرسنلی، پروجکشن کیوسک، شمارهٔ فیش و محاسبهٔ خالص در Main، رد فیش تکراری برای یک دوره، مرخصی، اعتبارسنجی پشتیبان.
-- `npm test` → **۵۰ تست**.
+- `tests/payroll.test.ts` — نرخ روزانه/ساعتی، حقوق هر سه نوع، اضافه‌کار، خالص، حالت بدون داده.
+- `tests/database.test.ts` — رویِ `:memory:`: کسر استراحت در `punchOut`، چند شیفت در روز، idempotent بودن ورود، خطاهای استراحت، اصلاح دستی، تجمیع، گارد حذف کارمند، یکتایی کد پرسنلی، پروجکشن کیوسک، شمارهٔ فیش و محاسبهٔ خالص در Main، جابه‌جایی فیش در ویرایش، رد دورهٔ تکراری، قفل فیش امضاشده، اعتبارسنجی پشتیبان.
 - `.github/workflows/ci.yml` روی هر push/PR: نصب، `typecheck`، `test`، `build`.
 
 ---
@@ -337,5 +330,6 @@ erDiagram
 1. امضای کد (Code signing) تنظیم نشده؛ نصب‌کننده بدون امضا ساخته می‌شود و ویندوز SmartScreen ممکن است هشدار بدهد. آیکون اختصاصی تنظیم شده است.
 2. چاپ به درایور چاپگر ویندوز وابسته است؛ در محیط بدون چاپگر، خروجی PDF مسیر جایگزین است.
 3. تقویم فقط میلادی است (طبق نیاز کویت)؛ تبدیل هجری/جلالی در محدودهٔ پروژه نیست.
-4. پشتیبان دستی (خروجی و بازیابی داخل برنامه) به‌صورت JSON است؛ پشتیبان خودکار کپی باینری `.db` است و از رابط کاربری بازیابی نمی‌شود (فقط تعویض دستی فایل).
-5. هیچ همگام‌سازی چنددستگاهی وجود ندارد؛ برنامه تک‌رایانه‌ای و آفلاین است.
+4. پشتیبان دستی (خروجی و بازیابی داخل برنامه) به‌صورت JSON است؛ پشتیبان خودکار کپی باینری `.db` است و نسخه‌های خودکار از تنظیمات قابل مشاهده و بازیابی‌اند.
+5. هیچ همگام‌سازی چنددستگاهی وجود ندارد؛ داده‌ها محلی‌اند، اما ارسال واتساپ و بررسی به‌روزرسانی به شبکه نیاز دارند.
+6. کنترل‌های بومی تاریخ/ساعت هنگام فوکوس از قالب ویندوز استفاده می‌کنند؛ مقدار نمایش‌داده‌شده در حالت عادی با زبان برنامه قالب‌بندی می‌شود، اما خود ویجت بومی قابل بازطراحی نیست.

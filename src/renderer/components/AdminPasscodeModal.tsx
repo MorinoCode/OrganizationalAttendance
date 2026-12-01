@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { AlertCircle, KeyRound, Lock, ShieldAlert, User, X } from "lucide-react"
 import { useAppStore } from "../store/useAppStore"
 import { errorKey } from "../services/errors"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 
 interface AdminPasscodeModalProps {
   isOpen: boolean
@@ -26,6 +27,7 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({ isOpen, 
   const lastLockClickRef = useRef<number>(0)
   const loginInputRef = useRef<HTMLInputElement>(null)
   const recoveryInputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen)
 
   useEffect(() => {
     if (isOpen) {
@@ -130,7 +132,14 @@ export const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({ isOpen, 
         if (e.target === e.currentTarget && !busy) onClose()
       }}
     >
-      <div role="dialog" aria-modal="true" aria-labelledby="admin-dialog-title" className="panel w-full max-w-sm overflow-hidden">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-dialog-title"
+        tabIndex={-1}
+        className="panel w-full max-w-sm overflow-hidden"
+      >
         <div className="h-px w-full bg-[linear-gradient(90deg,rgba(214,171,91,0),rgba(214,171,91,0.9),rgba(214,171,91,0))]" />
         <div className="p-6">
           <div className="flex items-start justify-between gap-4">

@@ -36,7 +36,6 @@ const slip: Payslip = {
   workedMinutes: 12_480,
   breakMinutes: 0,
   overtimeMinutes: 120,
-  unpaidLeaveDays: 0,
   baseSalaryMinor: 300_000,
   overtimeAmountMinor: 3_605,
   bonusesMinor: 0,

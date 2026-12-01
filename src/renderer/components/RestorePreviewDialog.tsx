@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, DatabaseZap, Loader2, X } from "lucide-rea
 import { BackupPreview, Language } from "../types"
 import { LOCALES, formatDateTime } from "../services/date"
 import { formatFileSize } from "../services/format"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 
 interface RestorePreviewDialogProps {
   isOpen: boolean
@@ -31,6 +32,7 @@ export const RestorePreviewDialog: React.FC<RestorePreviewDialogProps> = ({
   const { t, i18n } = useTranslation()
   const lang = (i18n.language || "ar") as Language
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen)
 
   useEffect(() => {
     if (!isOpen) return
@@ -47,7 +49,6 @@ export const RestorePreviewDialog: React.FC<RestorePreviewDialogProps> = ({
   const counts = [
     { label: t("settings.backupCountEmployees"), value: preview.counts.employees },
     { label: t("settings.backupCountAttendance"), value: preview.counts.attendance },
-    { label: t("settings.backupCountLeaves"), value: preview.counts.leaves },
     { label: t("settings.backupCountPayslips"), value: preview.counts.payslips }
   ]
 
@@ -60,9 +61,11 @@ export const RestorePreviewDialog: React.FC<RestorePreviewDialogProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(6,5,4,0.72)] p-4 backdrop-blur-sm"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="restore-preview-title"
+        tabIndex={-1}
         className="panel max-h-[92vh] w-full max-w-lg overflow-y-auto"
       >
         <div

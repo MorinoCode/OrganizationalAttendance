@@ -60,19 +60,17 @@ interface Bridge {
     today(data?: { employeeId?: string }): Promise<Envelope<AttendanceRecord[]>>
     list(data: Record<string, unknown>, token: string | null): Promise<Envelope<AttendanceRecord[]>>
     page(data: Record<string, unknown>, token: string | null): Promise<Envelope<PagedResult<AttendanceRecord>>>
-    punchIn(data: { employeeId: string }): Promise<Envelope<AttendanceRecord>>
-    startBreak(data: { employeeId: string }): Promise<Envelope<AttendanceRecord>>
-    endBreak(data: { employeeId: string }): Promise<Envelope<AttendanceRecord>>
-    punchOut(data: { employeeId: string }): Promise<Envelope<AttendanceRecord>>
+    punchIn(data: { employeeId: string; pin?: string; photoDataUrl?: string | null }): Promise<Envelope<AttendanceRecord>>
+    startBreak(data: { employeeId: string; pin?: string }): Promise<Envelope<AttendanceRecord>>
+    endBreak(data: { employeeId: string; pin?: string }): Promise<Envelope<AttendanceRecord>>
+    punchOut(data: { employeeId: string; pin?: string; photoDataUrl?: string | null }): Promise<Envelope<AttendanceRecord>>
+    photo(data: { photoPath: string }, token: string | null): Promise<Envelope<string | null>>
     aggregate(data: Record<string, unknown>, token: string | null): Promise<Envelope<AttendanceSummary>>
     recalculate(data: { fromDate?: string; toDate?: string }, token: string | null): Promise<Envelope<PeriodActionResult>>
     markAbsences(data: { fromDate?: string; toDate?: string }, token: string | null): Promise<Envelope<PeriodActionResult>>
     clearAbsences(data: { fromDate?: string; toDate?: string }, token: string | null): Promise<Envelope<PeriodActionResult>>
     correct(data: { id: string; patch: Record<string, unknown> }, token: string | null): Promise<Envelope<AttendanceRecord>>
     remove(data: { id: string }, token: string | null): Promise<Envelope<{ id: string }>>
-  }
-  leaves: {
-    unpaidDays(data: Record<string, unknown>, token: string | null): Promise<Envelope<number>>
   }
   payslips: {
     list(data: Record<string, unknown>, token: string | null): Promise<Envelope<Payslip[]>>
@@ -192,10 +190,15 @@ export const api = {
     today: (employeeId?: string) => unwrap(bridge().attendance.today({ employeeId })),
     list: (filter: Record<string, unknown> = {}) => unwrap(bridge().attendance.list(filter, sessionToken)),
     page: (filter: Record<string, unknown> = {}) => unwrap(bridge().attendance.page(filter, sessionToken)),
-    punchIn: (employeeId: string) => unwrap(bridge().attendance.punchIn({ employeeId })),
-    startBreak: (employeeId: string) => unwrap(bridge().attendance.startBreak({ employeeId })),
-    endBreak: (employeeId: string) => unwrap(bridge().attendance.endBreak({ employeeId })),
-    punchOut: (employeeId: string) => unwrap(bridge().attendance.punchOut({ employeeId })),
+    punchIn: (employeeId: string, options: { pin?: string; photoDataUrl?: string | null } = {}) =>
+      unwrap(bridge().attendance.punchIn({ employeeId, ...options })),
+    startBreak: (employeeId: string, options: { pin?: string } = {}) =>
+      unwrap(bridge().attendance.startBreak({ employeeId, ...options })),
+    endBreak: (employeeId: string, options: { pin?: string } = {}) =>
+      unwrap(bridge().attendance.endBreak({ employeeId, ...options })),
+    punchOut: (employeeId: string, options: { pin?: string; photoDataUrl?: string | null } = {}) =>
+      unwrap(bridge().attendance.punchOut({ employeeId, ...options })),
+    photo: (photoPath: string) => unwrap(bridge().attendance.photo({ photoPath }, sessionToken)),
     aggregate: (filter: Record<string, unknown>) => unwrap(bridge().attendance.aggregate(filter, sessionToken)),
     recalculate: (fromDate: string, toDate: string) =>
       unwrap(bridge().attendance.recalculate({ fromDate, toDate }, sessionToken)),
@@ -205,10 +208,6 @@ export const api = {
       unwrap(bridge().attendance.clearAbsences({ fromDate, toDate }, sessionToken)),
     correct: (id: string, patch: Record<string, unknown>) => unwrap(bridge().attendance.correct({ id, patch }, sessionToken)),
     remove: (id: string) => unwrap(bridge().attendance.remove({ id }, sessionToken))
-  },
-  leaves: {
-    unpaidDays: (employeeId: string, fromDate: string, toDate: string) =>
-      unwrap(bridge().leaves.unpaidDays({ employeeId, fromDate, toDate }, sessionToken))
   },
   payslips: {
     list: (filter: Record<string, unknown> = {}) => unwrap(bridge().payslips.list(filter, sessionToken)),

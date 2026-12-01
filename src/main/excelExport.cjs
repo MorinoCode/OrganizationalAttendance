@@ -19,6 +19,24 @@ function minutesToHours(minutes) {
   return Math.round(((Number(minutes) || 0) / 60) * 100) / 100
 }
 
+function attendanceExportView(record, now = Date.now()) {
+  const punchInAt = record.punchInAt === null || record.punchInAt === undefined ? null : Number(record.punchInAt)
+  const punchOutAt = record.punchOutAt === null || record.punchOutAt === undefined ? null : Number(record.punchOutAt)
+  const storedBreak = Math.max(0, Number(record.breakMinutes) || 0)
+  if (punchInAt === null || punchOutAt !== null) {
+    return { netMinutes: Math.max(0, Number(record.netMinutes) || 0), breakMinutes: storedBreak }
+  }
+  const running = (record.breaks || []).find(item => item.breakEndAt === null)
+  const runningMinutes = running
+    ? Math.max(0, Math.floor((now - Number(running.breakStartAt)) / 60000))
+    : 0
+  const gross = Math.max(0, Math.floor((now - punchInAt) / 60000))
+  return {
+    netMinutes: Math.max(0, gross - storedBreak - runningMinutes),
+    breakMinutes: storedBreak + runningMinutes
+  }
+}
+
 function formatDuration(minutes, hourUnit, minuteUnit) {
   const total = Math.max(0, Math.round(Number(minutes) || 0))
   const hours = Math.floor(total / 60)
@@ -271,16 +289,17 @@ function exportAttendance({ filter = {}, spec, targetPath, onProgress, shouldCan
     onProgress,
     shouldCancel,
     mapRow: (record, sheetSpec, state) => {
-      state.netMinutes = (state.netMinutes ?? 0) + (Number(record.netMinutes) || 0)
-      state.breakMinutes = (state.breakMinutes ?? 0) + (Number(record.breakMinutes) || 0)
+      const view = attendanceExportView(record)
+      state.netMinutes = (state.netMinutes ?? 0) + view.netMinutes
+      state.breakMinutes = (state.breakMinutes ?? 0) + view.breakMinutes
       const row = [
         record.recordDate,
         weekdayLabel(record.recordDate, sheetSpec.locale),
         ...(sheetSpec.showEmployee ? [record.employeeName] : []),
         formatTime(record.punchInAt),
         formatTime(record.punchOutAt),
-        record.breakMinutes,
-        formatDuration(record.netMinutes, sheetSpec.hourUnit, sheetSpec.minuteUnit),
+        view.breakMinutes,
+        formatDuration(view.netMinutes, sheetSpec.hourUnit, sheetSpec.minuteUnit),
         sheetSpec.statusLabels[record.status] ?? record.status,
         record.notes || ""
       ]
@@ -366,4 +385,4 @@ function exportPayslips({ filter = {}, spec, targetPath, onProgress, shouldCance
   }).then(result => result)
 }
 
-module.exports = { exportAttendance, exportPayslips, PAGE_SIZE }
+module.exports = { exportAttendance, attendanceExportView, exportPayslips, PAGE_SIZE }

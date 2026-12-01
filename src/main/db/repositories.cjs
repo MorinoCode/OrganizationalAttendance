@@ -2,8 +2,11 @@
 
 
 const crypto = require("node:crypto")
-const { getDb, withTransaction } = require("./index.cjs")
+const path = require("node:path")
+const { getDb, getDatabasePath, withTransaction } = require("./index.cjs")
 const { appError } = require("../lib/errors.cjs")
+const auth = require("../lib/auth.cjs")
+const punchPhotos = require("../punchPhotos.cjs")
 const time = require("../lib/time.cjs")
 const shift = require("../lib/shift.cjs")
 const {
@@ -17,12 +20,43 @@ const {
 } = require("../lib/validate.cjs")
 
 const SALARY_TYPES = ["fixed_monthly", "hourly", "daily", "custom"]
-const LEAVE_TYPES = ["paid", "unpaid", "sick", "emergency"]
 const PAYMENT_METHODS = ["cash", "bank_transfer", "cheque", "knet"]
 const ATTENDANCE_STATUSES = ["present", "on_break", "completed", "absent"]
 
 const newId = prefix => `${prefix}-${crypto.randomUUID()}`
 const nowIso = () => new Date().toISOString()
+
+function defaultPhotoRoot() {
+  const dbPath = getDatabasePath()
+  if (!dbPath || dbPath === ":memory:") return null
+  return path.dirname(dbPath)
+}
+
+function normalizeDigits(value) {
+  return String(value ?? "")
+    .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06f0))
+    .trim()
+}
+
+function parseEmployeePin(rawPin) {
+  const normalized = normalizeDigits(rawPin)
+  if (!/^\d{4}$/.test(normalized)) {
+    throw appError("invalid_employee_pin", "Employee PIN must be exactly 4 digits.")
+  }
+  return normalized
+}
+
+function verifyEmployeePin(employee, pin) {
+  if (!employee?.pin_hash) return
+  const normalized = normalizeDigits(pin)
+  if (!normalized) {
+    throw appError("employee_pin_required", "Employee PIN is required.")
+  }
+  if (!/^\d{4}$/.test(normalized) || !auth.verifyPassword(normalized, employee.pin_hash)) {
+    throw appError("invalid_employee_pin", "Incorrect employee PIN.")
+  }
+}
 
 
 function mapSettings(row) {
@@ -56,6 +90,8 @@ function mapEmployee(row) {
     salaryType: row.salary_type,
     baseRateMinor: Number(row.base_rate_minor ?? 0),
     isActive: Boolean(row.is_active),
+    hasHistory: Boolean(row.has_history),
+    hasPin: Boolean(row.pin_hash),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
@@ -73,13 +109,11 @@ function mapBreak(row) {
 function mapAttendance(row, breaks = [], now = Date.now()) {
   const punchInAt = row.punch_in_at === null ? null : Number(row.punch_in_at)
   const punchOutAt = row.punch_out_at === null ? null : Number(row.punch_out_at)
-  let breakMinutes = Number(row.break_minutes ?? 0)
-  const activeBreak = breaks.find(b => b.breakEndAt === null)
-  if (activeBreak && punchOutAt === null) {
-    breakMinutes += Math.max(0, time.minutesBetween(activeBreak.breakStartAt, now))
-  }
+  // `break_minutes` is the source of truth for stored breaks. A running break is
+  // exposed through `breaks` and is added once by the display layer, never here.
+  const breakMinutes = Number(row.break_minutes ?? 0)
   const netMinutes = punchOutAt === null
-    ? time.netWorkedMinutes({ punchInAt, punchOutAt: null, breakMinutes }, now)
+    ? Math.max(0, time.minutesBetween(punchInAt, now) - breakMinutes)
     : Number(row.net_minutes ?? 0)
 
   return {
@@ -93,24 +127,11 @@ function mapAttendance(row, breaks = [], now = Date.now()) {
     netMinutes,
     lateMinutes: Number(row.late_minutes ?? 0),
     earlyLeaveMinutes: Number(row.early_leave_minutes ?? 0),
+    punchInPhoto: row.punch_in_photo ?? null,
+    punchOutPhoto: row.punch_out_photo ?? null,
     status: row.status,
     notes: row.notes ?? "",
     breaks
-  }
-}
-
-function mapLeave(row) {
-  return {
-    id: row.id,
-    employeeId: row.employee_id,
-    employeeName: row.employee_name ?? "",
-    leaveType: row.leave_type,
-    startDate: row.start_date,
-    endDate: row.end_date,
-    days: Number(row.days ?? 1),
-    isPaid: Boolean(row.is_paid),
-    reason: row.reason ?? "",
-    createdAt: row.created_at
   }
 }
 
@@ -131,7 +152,6 @@ function mapPayslip(row) {
     workedMinutes: Number(row.worked_minutes ?? 0),
     breakMinutes: Number(row.break_minutes ?? 0),
     overtimeMinutes: Number(row.overtime_minutes ?? 0),
-    unpaidLeaveDays: Number(row.unpaid_leave_days ?? 0),
     baseSalaryMinor: Number(row.base_salary_minor ?? 0),
     overtimeAmountMinor: Number(row.overtime_amount_minor ?? 0),
     bonusesMinor: Number(row.bonuses_minor ?? 0),
@@ -310,8 +330,15 @@ function updateSettings(patch = {}, actor) {
 }
 
 
+const EMPLOYEE_HISTORY_SQL = `
+  EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id)
+  OR EXISTS (SELECT 1 FROM payslips p WHERE p.employee_id = e.id)
+`
+
 function employeeRow(db, id) {
-  return db.prepare("SELECT * FROM employees WHERE id = ?").get(String(id ?? ""))
+  return db
+    .prepare(`SELECT e.*, (${EMPLOYEE_HISTORY_SQL}) AS has_history FROM employees e WHERE e.id = ?`)
+    .get(String(id ?? ""))
 }
 
 function getEmployee(id) {
@@ -321,20 +348,21 @@ function getEmployee(id) {
 
 function listEmployees({ includeInactive = false } = {}) {
   const sql = includeInactive
-    ? "SELECT * FROM employees ORDER BY is_active DESC, full_name COLLATE NOCASE"
-    : "SELECT * FROM employees WHERE is_active = 1 ORDER BY full_name COLLATE NOCASE"
+    ? `SELECT e.*, (${EMPLOYEE_HISTORY_SQL}) AS has_history FROM employees e ORDER BY e.is_active DESC, e.full_name COLLATE NOCASE`
+    : `SELECT e.*, (${EMPLOYEE_HISTORY_SQL}) AS has_history FROM employees e WHERE e.is_active = 1 ORDER BY e.full_name COLLATE NOCASE`
   return getDb().prepare(sql).all().map(mapEmployee)
 }
 
 function listPublicEmployees() {
   return getDb()
-    .prepare("SELECT id, full_name, employee_code, department FROM employees WHERE is_active = 1 ORDER BY full_name COLLATE NOCASE")
+    .prepare("SELECT id, full_name, employee_code, department, pin_hash FROM employees WHERE is_active = 1 ORDER BY full_name COLLATE NOCASE")
     .all()
     .map(row => ({
       id: row.id,
       fullName: row.full_name,
       employeeCode: row.employee_code,
-      department: row.department ?? ""
+      department: row.department ?? "",
+      hasPin: Boolean(row.pin_hash)
     }))
 }
 
@@ -353,34 +381,46 @@ function saveEmployee(input = {}, actor) {
     const baseRateMinor = toMinor(input.baseRateMinor)
     const phone = optionalString(input.phone, 40)
     const department = optionalString(input.department, 80)
+    const hasPinInput = input.pin !== undefined && normalizeDigits(input.pin) !== ""
+    const clearPin = toBoolean(input.clearPin)
 
     if (input.id) {
       const existing = employeeRow(db, input.id)
       if (!existing) throw appError("employee_not_found", "Employee not found.")
       assertUniqueCode(db, employeeCode, existing.id)
 
+      const pinHash = clearPin
+        ? ""
+        : hasPinInput
+          ? auth.hashPassword(parseEmployeePin(input.pin))
+          : (existing.pin_hash ?? "")
+
       db.prepare(`
         UPDATE employees SET full_name = ?, employee_code = ?, phone = ?, department = ?,
-          salary_type = ?, base_rate_minor = ?, updated_at = ?
+          salary_type = ?, base_rate_minor = ?, pin_hash = ?, updated_at = ?
         WHERE id = ?
-      `).run(fullName, employeeCode, phone, department, salaryType, baseRateMinor, nowIso(), existing.id)
+      `).run(fullName, employeeCode, phone, department, salaryType, baseRateMinor, pinHash, nowIso(), existing.id)
 
       logAudit(db, {
         actor,
         entity: "employee",
         entityId: existing.id,
         action: "updated",
-        details: { before: { fullName: existing.full_name, code: existing.employee_code, baseRateMinor: existing.base_rate_minor }, after: { fullName, employeeCode, baseRateMinor } }
+        details: {
+          before: { fullName: existing.full_name, code: existing.employee_code, baseRateMinor: existing.base_rate_minor },
+          after: { fullName, employeeCode, baseRateMinor, pinUpdated: hasPinInput || clearPin }
+        }
       })
       return mapEmployee(employeeRow(db, existing.id))
     }
 
     assertUniqueCode(db, employeeCode, null)
+    const pinHash = hasPinInput ? auth.hashPassword(parseEmployeePin(input.pin)) : ""
     const id = newId("emp")
     db.prepare(`
-      INSERT INTO employees (id, full_name, employee_code, phone, department, salary_type, base_rate_minor, is_active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(id, fullName, employeeCode, phone, department, salaryType, baseRateMinor, nowIso(), nowIso())
+      INSERT INTO employees (id, full_name, employee_code, phone, department, salary_type, base_rate_minor, is_active, pin_hash, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(id, fullName, employeeCode, phone, department, salaryType, baseRateMinor, pinHash, nowIso(), nowIso())
 
     logAudit(db, { actor, entity: "employee", entityId: id, action: "created" })
     return mapEmployee(employeeRow(db, id))
@@ -410,8 +450,7 @@ function deleteEmployee(id, actor) {
 
     const payslips = db.prepare("SELECT COUNT(*) AS total FROM payslips WHERE employee_id = ?").get(existing.id).total
     const attendance = db.prepare("SELECT COUNT(*) AS total FROM attendance_records WHERE employee_id = ?").get(existing.id).total
-    const leaves = db.prepare("SELECT COUNT(*) AS total FROM leaves WHERE employee_id = ?").get(existing.id).total
-    if (Number(payslips) > 0 || Number(attendance) > 0 || Number(leaves) > 0) {
+    if (Number(payslips) > 0 || Number(attendance) > 0) {
       throw appError("employee_has_history", "Employees with payroll or attendance history cannot be deleted.")
     }
 
@@ -422,18 +461,22 @@ function deleteEmployee(id, actor) {
 }
 
 
+const BREAKS_CHUNK_SIZE = 500
+
 function breaksFor(db, attendanceIds) {
   if (attendanceIds.length === 0) return new Map()
-  const placeholders = attendanceIds.map(() => "?").join(", ")
-  const rows = db
-    .prepare(`SELECT * FROM break_logs WHERE attendance_id IN (${placeholders}) ORDER BY break_start_at`)
-    .all(...attendanceIds)
-
   const grouped = new Map()
-  for (const row of rows) {
-    const list = grouped.get(row.attendance_id) ?? []
-    list.push(mapBreak(row))
-    grouped.set(row.attendance_id, list)
+  for (let start = 0; start < attendanceIds.length; start += BREAKS_CHUNK_SIZE) {
+    const chunk = attendanceIds.slice(start, start + BREAKS_CHUNK_SIZE)
+    const placeholders = chunk.map(() => "?").join(", ")
+    const rows = db
+      .prepare(`SELECT * FROM break_logs WHERE attendance_id IN (${placeholders}) ORDER BY break_start_at`)
+      .all(...chunk)
+    for (const row of rows) {
+      const list = grouped.get(row.attendance_id) ?? []
+      list.push(mapBreak(row))
+      grouped.set(row.attendance_id, list)
+    }
   }
   return grouped
 }
@@ -546,25 +589,26 @@ function attendanceResult(db, id) {
   return mapAttendance(row, breaks)
 }
 
-function punchIn(employeeId, { now = Date.now(), actor } = {}) {
+function punchIn(employeeId, { now = Date.now(), actor, pin, photoDataUrl, photoRoot, skipPin = false } = {}) {
   return withTransaction(db => {
     const employee = employeeRow(db, employeeId)
     if (!employee) throw appError("employee_not_found", "Employee not found.")
     if (!Number(employee.is_active)) throw appError("employee_inactive", "Employee is not active.")
+    if (!skipPin) verifyEmployeePin(employee, pin)
 
+    const recordDate = time.localDateKey(now)
     const openRecord = db
       .prepare(`
         SELECT * FROM attendance_records
-        WHERE employee_id = ? AND punch_in_at IS NOT NULL AND punch_out_at IS NULL
+        WHERE employee_id = ? AND record_date = ? AND punch_in_at IS NOT NULL AND punch_out_at IS NULL
         ORDER BY punch_in_at DESC LIMIT 1
       `)
-      .get(employee.id)
+      .get(employee.id, recordDate)
 
     if (openRecord) {
       return attendanceResult(db, openRecord.id)
     }
 
-    const recordDate = time.localDateKey(now)
     db.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND record_date = ? AND status = 'absent' AND punch_in_at IS NULL")
       .run(employee.id, recordDate)
 
@@ -585,19 +629,37 @@ function punchIn(employeeId, { now = Date.now(), actor } = {}) {
       })
       : 0
 
+    const resolvedRoot = photoRoot !== undefined ? photoRoot : defaultPhotoRoot()
+    const punchInPhoto = photoDataUrl && resolvedRoot
+      ? punchPhotos.savePunchPhoto(resolvedRoot, {
+        attendanceId: id,
+        kind: "in",
+        recordDate,
+        dataUrl: photoDataUrl
+      })
+      : null
+
     db.prepare(`
       INSERT INTO attendance_records
-        (id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes, status, notes, created_at, updated_at, late_minutes, early_leave_minutes)
-      VALUES (?, ?, ?, ?, NULL, 0, 0, 'present', '', ?, ?, ?, 0)
-    `).run(id, employee.id, recordDate, now, stamp, stamp, lateMinutes)
+        (id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes, status, notes, created_at, updated_at, late_minutes, early_leave_minutes, punch_in_photo, punch_out_photo)
+      VALUES (?, ?, ?, ?, NULL, 0, 0, 'present', '', ?, ?, ?, 0, ?, NULL)
+    `).run(id, employee.id, recordDate, now, stamp, stamp, lateMinutes, punchInPhoto)
 
-    logAudit(db, { actor: actor || "kiosk", entity: "attendance", entityId: id, action: "punch_in" })
+    logAudit(db, {
+      actor: actor || "kiosk",
+      entity: "attendance",
+      entityId: id,
+      action: "punch_in",
+      details: punchInPhoto ? { hasPhoto: true } : {}
+    })
     return attendanceResult(db, id)
   })
 }
 
-function startBreak(employeeId, { now = Date.now(), actor } = {}) {
+function startBreak(employeeId, { now = Date.now(), actor, pin, skipPin = false } = {}) {
   return withTransaction(db => {
+    const employee = employeeRow(db, employeeId)
+    if (employee && !skipPin) verifyEmployeePin(employee, pin)
     const record = findOpenRecord(db, employeeId)
     const openBreak = db
       .prepare("SELECT * FROM break_logs WHERE attendance_id = ? AND break_end_at IS NULL")
@@ -636,8 +698,10 @@ function sumBreakMinutes(db, attendanceId) {
   return Number(row?.total ?? 0)
 }
 
-function endBreak(employeeId, { now = Date.now(), actor } = {}) {
+function endBreak(employeeId, { now = Date.now(), actor, pin, skipPin = false } = {}) {
   return withTransaction(db => {
+    const employee = employeeRow(db, employeeId)
+    if (employee && !skipPin) verifyEmployeePin(employee, pin)
     const record = findOpenRecord(db, employeeId)
     const closed = closeOpenBreak(db, record.id, now)
     if (!closed) throw appError("no_open_break", "There is no running break.")
@@ -651,8 +715,10 @@ function endBreak(employeeId, { now = Date.now(), actor } = {}) {
   })
 }
 
-function punchOut(employeeId, { now = Date.now(), actor } = {}) {
+function punchOut(employeeId, { now = Date.now(), actor, pin, photoDataUrl, photoRoot, skipPin = false } = {}) {
   return withTransaction(db => {
+    const employee = employeeRow(db, employeeId)
+    if (employee && !skipPin) verifyEmployeePin(employee, pin)
     const record = findOpenRecord(db, employeeId)
     if (now < Number(record.punch_in_at)) throw appError("invalid_time_range", "Punch-out time is before punch-in.")
 
@@ -681,19 +747,29 @@ function punchOut(employeeId, { now = Date.now(), actor } = {}) {
       })
       : 0
 
+    const resolvedRoot = photoRoot !== undefined ? photoRoot : defaultPhotoRoot()
+    const punchOutPhoto = photoDataUrl && resolvedRoot
+      ? punchPhotos.savePunchPhoto(resolvedRoot, {
+        attendanceId: record.id,
+        kind: "out",
+        recordDate: record.record_date,
+        dataUrl: photoDataUrl
+      })
+      : null
+
     db.prepare(`
       UPDATE attendance_records
       SET punch_out_at = ?, break_minutes = ?, net_minutes = ?, status = 'completed',
-          late_minutes = ?, early_leave_minutes = ?, updated_at = ?
+          late_minutes = ?, early_leave_minutes = ?, punch_out_photo = COALESCE(?, punch_out_photo), updated_at = ?
       WHERE id = ?
-    `).run(now, breakMinutes, netMinutes, lateMinutes, earlyLeaveMinutes, nowIso(), record.id)
+    `).run(now, breakMinutes, netMinutes, lateMinutes, earlyLeaveMinutes, punchOutPhoto, nowIso(), record.id)
 
     logAudit(db, {
       actor: actor || "kiosk",
       entity: "attendance",
       entityId: record.id,
       action: "punch_out",
-      details: { netMinutes, breakMinutes }
+      details: { netMinutes, breakMinutes, ...(punchOutPhoto ? { hasPhoto: true } : {}) }
     })
     return attendanceResult(db, record.id)
   })
@@ -719,16 +795,45 @@ function correctAttendance(recordId, patch = {}, actor) {
       throw appError("invalid_time_range", "Punch-out must be after punch-in.")
     }
 
-    const breakMinutes = toInteger(
-      patch.breakMinutes !== undefined ? patch.breakMinutes : existing.break_minutes,
-      { min: 0, max: 24 * 60, fallback: Number(existing.break_minutes ?? 0) }
-    )
+    const patchBreakChanged = patch.breakMinutes !== undefined &&
+      Number(patch.breakMinutes) !== Number(existing.break_minutes)
+    const requestedBreakMinutes = patch.breakMinutes !== undefined
+      ? toInteger(patch.breakMinutes, { min: 0, max: 24 * 60, fallback: Number(existing.break_minutes ?? 0) })
+      : Number(existing.break_minutes ?? 0)
+
+    const openBreak = db
+      .prepare("SELECT 1 FROM break_logs WHERE attendance_id = ? AND break_end_at IS NULL LIMIT 1")
+      .get(existing.id)
+
+    let breakMinutes
+    if (!punchInAt) {
+      db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
+      breakMinutes = 0
+    } else if (punchOutAt) {
+      // Closing an open break on punch-out keeps its duration. A late punch-out
+      // correction must not orphan a running break or drop its minutes.
+      if (openBreak) closeOpenBreak(db, existing.id, punchOutAt)
+      if (patchBreakChanged) {
+        db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
+        breakMinutes = requestedBreakMinutes
+      } else {
+        const loggedBreakMinutes = sumBreakMinutes(db, existing.id)
+        breakMinutes = loggedBreakMinutes > 0 ? loggedBreakMinutes : Number(existing.break_minutes ?? 0)
+      }
+    } else if (patchBreakChanged) {
+      // Only an explicit edit of break minutes may replace break logs.
+      db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
+      breakMinutes = requestedBreakMinutes
+    } else {
+      breakMinutes = Number(existing.break_minutes ?? 0)
+    }
 
     const netMinutes = punchInAt && punchOutAt
       ? Math.max(0, time.minutesBetween(punchInAt, punchOutAt) - breakMinutes)
       : 0
 
-    const status = punchOutAt ? "completed" : punchInAt ? "present" : "absent"
+    const stillOnBreak = !punchOutAt && Boolean(openBreak) && !patchBreakChanged
+    const status = punchOutAt ? "completed" : punchInAt ? (stillOnBreak ? "on_break" : "present") : "absent"
 
     const schedule = shiftSettings(db)
     const workingDay = shift.isWorkingDay(existing.record_date, schedule.workDays)
@@ -749,9 +854,6 @@ function correctAttendance(recordId, patch = {}, actor) {
       })
       : 0
 
-    if (patch.breakMinutes !== undefined && Number(patch.breakMinutes) !== Number(existing.break_minutes)) {
-      db.prepare("DELETE FROM break_logs WHERE attendance_id = ?").run(existing.id)
-    }
     db.prepare(`
       UPDATE attendance_records
       SET punch_in_at = ?, punch_out_at = ?, break_minutes = ?, net_minutes = ?, status = ?, notes = ?,
@@ -790,6 +892,11 @@ function deleteAttendance(recordId, actor) {
     const existing = recordById(db, recordId)
     if (!existing) throw appError("attendance_not_found", "Attendance record not found.")
     db.prepare("DELETE FROM attendance_records WHERE id = ?").run(existing.id)
+    const root = defaultPhotoRoot()
+    if (root) {
+      if (existing.punch_in_photo) punchPhotos.deletePunchPhoto(root, existing.punch_in_photo)
+      if (existing.punch_out_photo) punchPhotos.deletePunchPhoto(root, existing.punch_out_photo)
+    }
     logAudit(db, {
       actor,
       entity: "attendance",
@@ -864,7 +971,6 @@ function monthKeysEndingAt(today, months = 6) {
 function absenceSummary({
   expectedDays = 0,
   presentDays = 0,
-  leaveDays = 0,
   activeEmployees = 0,
   workingDays = 0,
   workDaysPerWeek = 0
@@ -872,13 +978,11 @@ function absenceSummary({
   const toCount = value => Math.max(0, Math.round(Number(value) || 0))
   const expected = toCount(expectedDays)
   const present = toCount(presentDays)
-  const leave = toCount(leaveDays)
-  const absent = Math.max(0, expected - present - leave)
+  const absent = Math.max(0, expected - present)
   const rate = expected > 0 ? Math.round((absent / expected) * 1000) / 1000 : 0
   return {
     expectedDays: expected,
     presentDays: present,
-    leaveDays: leave,
     absentDays: absent,
     rate,
     activeEmployees: toCount(activeEmployees),
@@ -1015,55 +1119,72 @@ function dashboardInsights({ today = time.localDateKey(), months = 6 } = {}) {
       minutes: Number(row.minutes ?? 0)
     }))
 
-  const activeEmployees = Number(
-    db.prepare("SELECT COUNT(*) AS n FROM employees WHERE is_active = 1").get()?.n ?? 0
-  )
-  const workingDays = shift.workingDayKeys(currentMonthStart, today, settings.workDays).length
-  const expectedDays = workingDays * activeEmployees
-  const presentDays = Number(
-    db
+  const activeEmployeeRows = db
+    .prepare("SELECT id, created_at FROM employees WHERE is_active = 1")
+    .all()
+  const activeEmployees = activeEmployeeRows.length
+  // Absence can only be measured for finished days. Including today would count
+  // every shift still in progress as an absence.
+  const absenceTo = time.localDateKey(time.startOfLocalDay(today) - time.DAY_MS)
+  const absenceHasDays = absenceTo >= currentMonthStart
+  const workingDays = absenceHasDays
+    ? shift.workingDayKeys(currentMonthStart, absenceTo, settings.workDays).length
+    : 0
+  const employeeStarts = new Map()
+  let expectedDays = 0
+  for (const employee of activeEmployeeRows) {
+    const startKey = employeeStartKey(employee) || currentMonthStart
+    employeeStarts.set(employee.id, startKey)
+    if (!absenceHasDays) continue
+    const fromKey = startKey > currentMonthStart ? startKey : currentMonthStart
+    if (fromKey > absenceTo) continue
+    expectedDays += shift.workingDayKeys(fromKey, absenceTo, settings.workDays).length
+  }
+
+  let presentDays = 0
+  if (absenceHasDays) {
+    const presentRows = db
       .prepare(
         `
-        SELECT COUNT(*) AS n FROM (
-          SELECT a.employee_id, a.record_date
-          FROM attendance_records a
-          JOIN employees e ON e.id = a.employee_id
-          WHERE a.record_date >= ? AND a.record_date <= ? AND a.punch_in_at IS NOT NULL AND e.is_active = 1
-          GROUP BY a.employee_id, a.record_date
-        )
+        SELECT a.employee_id AS employee_id, a.record_date AS record_date
+        FROM attendance_records a
+        JOIN employees e ON e.id = a.employee_id
+        WHERE a.record_date >= ? AND a.record_date <= ? AND a.punch_in_at IS NOT NULL AND e.is_active = 1
+        GROUP BY a.employee_id, a.record_date
       `
       )
-      .get(currentMonthStart, today)?.n ?? 0
-  )
-
-  const leaveRows = db
-    .prepare(
-      `
-      SELECT l.employee_id AS employee_id, l.start_date AS start_date, l.end_date AS end_date
-      FROM leaves l
-      JOIN employees e ON e.id = l.employee_id
-      WHERE e.is_active = 1 AND l.start_date <= ? AND l.end_date >= ?
-    `
-    )
-    .all(today, currentMonthStart)
-  const leaveDates = new Set()
-  for (const row of leaveRows) {
-    const startKey = String(row.start_date) < currentMonthStart ? currentMonthStart : String(row.start_date)
-    const endKey = String(row.end_date) > today ? today : String(row.end_date)
-    for (const key of shift.workingDayKeys(startKey, endKey, settings.workDays)) {
-      leaveDates.add(`${row.employee_id}|${key}`)
+      .all(currentMonthStart, absenceTo)
+    for (const row of presentRows) {
+      const startKey = employeeStarts.get(row.employee_id)
+      if (startKey && String(row.record_date) < startKey) continue
+      if (shift.isWorkingDay(String(row.record_date), settings.workDays)) presentDays += 1
     }
   }
 
-  const leaveDays = leaveDates.size
   const absence = absenceSummary({
     expectedDays,
     presentDays,
-    leaveDays,
     activeEmployees,
     workingDays,
     workDaysPerWeek: settings.workDays.length
   })
+
+  const openShiftsFrom = time.localDateKey(time.startOfLocalDay(today) - 365 * time.DAY_MS)
+  const openShiftRows = db
+    .prepare(
+      `
+      SELECT a.*, e.full_name AS employee_name
+      FROM attendance_records a
+      JOIN employees e ON e.id = a.employee_id
+      WHERE a.record_date >= ? AND a.record_date < ?
+        AND a.punch_in_at IS NOT NULL AND a.punch_out_at IS NULL
+      ORDER BY a.record_date DESC, a.punch_in_at DESC
+    `
+    )
+    .all(openShiftsFrom, today)
+  const openShiftBreaks = breaksFor(db, openShiftRows.map(row => row.id))
+  const openShiftNow = Date.now()
+  const openShifts = openShiftRows.map(row => mapAttendance(row, openShiftBreaks.get(row.id) ?? [], openShiftNow))
 
   return {
     generatedAt: new Date().toISOString(),
@@ -1073,96 +1194,10 @@ function dashboardInsights({ today = time.localDateKey(), months = 6 } = {}) {
     payrollTrend,
     hoursByEmployee,
     departmentCostsTotal: sumDepartmentCosts(departmentCosts),
+    openShifts,
     absence
   }
 }
-
-function leaveQuery(db, { employeeId, fromDate, toDate } = {}) {
-  const clauses = []
-  const params = []
-  if (employeeId) {
-    clauses.push("l.employee_id = ?")
-    params.push(String(employeeId))
-  }
-  if (fromDate) {
-    clauses.push("l.end_date >= ?")
-    params.push(assertDateKey(fromDate, "invalid_date"))
-  }
-  if (toDate) {
-    clauses.push("l.start_date <= ?")
-    params.push(assertDateKey(toDate, "invalid_date"))
-  }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""
-  return db
-    .prepare(`
-      SELECT l.*, e.full_name AS employee_name
-      FROM leaves l
-      JOIN employees e ON e.id = l.employee_id
-      ${where}
-      ORDER BY l.start_date DESC
-    `)
-    .all(...params)
-    .map(mapLeave)
-}
-
-function listLeaves(filter = {}) {
-  return leaveQuery(getDb(), filter)
-}
-
-function saveLeave(input = {}, actor) {
-  return withTransaction(db => {
-    const employee = employeeRow(db, input.employeeId)
-    if (!employee) throw appError("employee_not_found", "Employee not found.")
-
-    const leaveType = LEAVE_TYPES.includes(input.leaveType) ? input.leaveType : "unpaid"
-    const startDate = assertDateKey(input.startDate, "invalid_date")
-    const endDate = assertDateKey(input.endDate, "invalid_date")
-    if (endDate < startDate) throw appError("invalid_date_range", "End date is before start date.")
-
-    const days = time.inclusiveDayCount(startDate, endDate)
-    if (days < 1) throw appError("invalid_date_range", "Invalid leave range.")
-
-    const isPaid = input.isPaid !== undefined ? toBoolean(input.isPaid) : leaveType === "paid" || leaveType === "sick"
-    const reason = optionalString(input.reason, 300)
-
-    if (input.id) {
-      const existing = db.prepare("SELECT * FROM leaves WHERE id = ?").get(String(input.id))
-      if (!existing) throw appError("leave_not_found", "Leave record not found.")
-      db.prepare(`
-        UPDATE leaves SET employee_id = ?, leave_type = ?, start_date = ?, end_date = ?, days = ?, is_paid = ?, reason = ?, updated_at = ?
-        WHERE id = ?
-      `).run(employee.id, leaveType, startDate, endDate, days, isPaid ? 1 : 0, reason, nowIso(), existing.id)
-      logAudit(db, { actor, entity: "leave", entityId: existing.id, action: "updated" })
-      return mapLeave(db.prepare("SELECT l.*, e.full_name AS employee_name FROM leaves l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?").get(existing.id))
-    }
-
-    const id = newId("lev")
-    db.prepare(`
-      INSERT INTO leaves (id, employee_id, leave_type, start_date, end_date, days, is_paid, reason, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, employee.id, leaveType, startDate, endDate, days, isPaid ? 1 : 0, reason, nowIso(), nowIso())
-    logAudit(db, { actor, entity: "leave", entityId: id, action: "created", details: { leaveType, startDate, endDate, days } })
-    return mapLeave(db.prepare("SELECT l.*, e.full_name AS employee_name FROM leaves l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?").get(id))
-  })
-}
-
-function deleteLeave(id, actor) {
-  return withTransaction(db => {
-    const existing = db.prepare("SELECT * FROM leaves WHERE id = ?").get(String(id ?? ""))
-    if (!existing) throw appError("leave_not_found", "Leave record not found.")
-    db.prepare("DELETE FROM leaves WHERE id = ?").run(existing.id)
-    logAudit(db, { actor, entity: "leave", entityId: existing.id, action: "deleted" })
-    return { id: existing.id }
-  })
-}
-
-function unpaidLeaveDaysInRange(employeeId, fromDate, toDate) {
-  const rows = getDb()
-    .prepare("SELECT start_date, end_date FROM leaves WHERE employee_id = ? AND is_paid = 0 AND end_date >= ? AND start_date <= ?")
-    .all(String(employeeId), assertDateKey(fromDate, "invalid_date"), assertDateKey(toDate, "invalid_date"))
-  return rows.reduce((total, row) => total + time.overlapDayCount(fromDate, toDate, row.start_date, row.end_date), 0)
-}
-
 
 function payslipWhere({ employeeId, fromDate, toDate, search } = {}) {
   const clauses = []
@@ -1254,21 +1289,40 @@ function savePayslip(input = {}, actor) {
     if (input.id) {
       const existing = db.prepare("SELECT * FROM payslips WHERE id = ?").get(String(input.id))
       if (!existing) throw appError("payslip_not_found", "Payslip not found.")
-      db.prepare(`
+      if (toBoolean(existing.is_signed)) {
+        throw appError("payslip_signed_locked", "Unsign the payslip before editing its financial data.")
+      }
+      const duplicate = db
+        .prepare("SELECT number FROM payslips WHERE employee_id = ? AND period_start = ? AND period_end = ? AND id <> ?")
+        .get(employee.id, periodStart, periodEnd, existing.id)
+      if (duplicate) {
+        throw appError(
+          "payslip_period_exists",
+          `A payslip (${duplicate.number}) already exists for this employee and period.`
+        )
+      }
+      const update = db.prepare(`
         UPDATE payslips SET
+          employee_id = ?, employee_name = ?, employee_code = ?, department = ?, salary_type = ?, base_rate_minor = ?,
           period_start = ?, period_end = ?, worked_days = ?, worked_minutes = ?, break_minutes = ?,
-          overtime_minutes = ?, unpaid_leave_days = ?, base_salary_minor = ?, overtime_amount_minor = ?,
+          overtime_minutes = ?, base_salary_minor = ?, overtime_amount_minor = ?,
           bonuses_minor = ?, deductions_minor = ?, net_amount_minor = ?, payment_date = ?, payment_method = ?,
           notes = ?, updated_at = ?
         WHERE id = ?
-      `).run(
+      `)
+      const updateArgs = [
+        employee.id,
+        employee.full_name,
+        employee.employee_code,
+        employee.department,
+        employee.salary_type,
+        Number(employee.base_rate_minor),
         periodStart,
         periodEnd,
         toInteger(input.workedDays, { min: 0, max: 366 }),
         toInteger(input.workedMinutes, { min: 0, max: 366 * 24 * 60 }),
         toInteger(input.breakMinutes, { min: 0, max: 366 * 24 * 60 }),
         toInteger(input.overtimeMinutes, { min: 0, max: 366 * 24 * 60 }),
-        toInteger(input.unpaidLeaveDays, { min: 0, max: 366 }),
         baseSalaryMinor,
         overtimeAmountMinor,
         bonusesMinor,
@@ -1279,7 +1333,15 @@ function savePayslip(input = {}, actor) {
         notes,
         nowIso(),
         existing.id
-      )
+      ]
+      try {
+        update.run(...updateArgs)
+      } catch (error) {
+        if (/UNIQUE constraint failed/i.test(String(error?.message ?? ""))) {
+          throw appError("payslip_period_exists", "A payslip already exists for this employee and period.")
+        }
+        throw error
+      }
       logAudit(db, { actor, entity: "payslip", entityId: existing.id, action: "updated", details: { netAmountMinor } })
       return mapPayslip(db.prepare("SELECT * FROM payslips WHERE id = ?").get(existing.id))
     }
@@ -1299,10 +1361,10 @@ function savePayslip(input = {}, actor) {
     const insert = db.prepare(`
       INSERT INTO payslips (
         id, number, employee_id, employee_name, employee_code, department, salary_type, base_rate_minor,
-        period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes, unpaid_leave_days,
+        period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes,
         base_salary_minor, overtime_amount_minor, bonuses_minor, deductions_minor, net_amount_minor,
         payment_date, payment_method, notes, is_signed, signed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
     `)
     const createdAt = nowIso()
     const insertArgs = [
@@ -1320,7 +1382,6 @@ function savePayslip(input = {}, actor) {
       toInteger(input.workedMinutes, { min: 0, max: 366 * 24 * 60 }),
       toInteger(input.breakMinutes, { min: 0, max: 366 * 24 * 60 }),
       toInteger(input.overtimeMinutes, { min: 0, max: 366 * 24 * 60 }),
-      toInteger(input.unpaidLeaveDays, { min: 0, max: 366 }),
       baseSalaryMinor,
       overtimeAmountMinor,
       bonusesMinor,
@@ -1363,6 +1424,9 @@ function deletePayslip(id, actor) {
   return withTransaction(db => {
     const existing = db.prepare("SELECT * FROM payslips WHERE id = ?").get(String(id ?? ""))
     if (!existing) throw appError("payslip_not_found", "Payslip not found.")
+    if (toBoolean(existing.is_signed)) {
+      throw appError("payslip_signed_locked", "Unsign the payslip before deleting it.")
+    }
     db.prepare("DELETE FROM payslips WHERE id = ?").run(existing.id)
     logAudit(db, { actor, entity: "payslip", entityId: existing.id, action: "deleted", details: { number: existing.number } })
     return { id: existing.id }
@@ -1459,9 +1523,6 @@ function monthCloseReport({ fromDate, toDate } = {}) {
   const attendanceRows = db
     .prepare("SELECT * FROM attendance_records WHERE record_date >= ? AND record_date <= ?")
     .all(from, to)
-  const leaveRows = db
-    .prepare("SELECT * FROM leaves WHERE end_date >= ? AND start_date <= ?")
-    .all(from, to)
 
   const recordsByEmployee = new Map()
   for (const row of attendanceRows) {
@@ -1470,19 +1531,10 @@ function monthCloseReport({ fromDate, toDate } = {}) {
     recordsByEmployee.set(row.employee_id, list)
   }
 
-  const leavesByEmployee = new Map()
-  for (const row of leaveRows) {
-    const list = leavesByEmployee.get(row.employee_id) ?? []
-    list.push(row)
-    leavesByEmployee.set(row.employee_id, list)
-  }
-
   const totals = {
     requiredDays: 0,
     presentDays: 0,
     absentDays: 0,
-    leaveDays: 0,
-    unpaidLeaveDays: 0,
     lateMinutes: 0,
     earlyLeaveMinutes: 0,
     workedMinutes: 0,
@@ -1495,7 +1547,6 @@ function monthCloseReport({ fromDate, toDate } = {}) {
   for (const employeeRow of employeeRows) {
     const employee = mapEmployee(employeeRow)
     const records = recordsByEmployee.get(employee.id) ?? []
-    const leaves = leavesByEmployee.get(employee.id) ?? []
 
     const startKey = employeeStartKey(employeeRow)
     const requiredStart = startKey && startKey > from ? startKey : from
@@ -1546,22 +1597,9 @@ function monthCloseReport({ fromDate, toDate } = {}) {
       overtimeMinutes += time.overtimeMinutesForDay(netMinutes, settings.defaultDailyHours)
     }
 
-    const leaveDates = new Set()
-    let unpaidLeaveDays = 0
-    for (const leave of leaves) {
-      const overlapStart = leave.start_date > from ? leave.start_date : from
-      const overlapEnd = leave.end_date < effectiveTo ? leave.end_date : effectiveTo
-      if (overlapEnd < overlapStart) continue
-      for (const key of shift.workingDayKeys(overlapStart, overlapEnd, settings.workDays)) leaveDates.add(key)
-      if (!Number(leave.is_paid)) {
-        unpaidLeaveDays += time.overlapDayCount(from, effectiveTo, leave.start_date, leave.end_date)
-      }
-    }
-
     const presentDays = [...presentDates].filter(key => requiredDates.has(key)).length
-    const leaveDays = [...leaveDates].filter(key => requiredDates.has(key)).length
-    const absentDays = Math.max(0, requiredDates.size - presentDays - leaveDays)
-    const hasActivity = requiredDates.size > 0 || presentDays > 0 || leaveDays > 0 || openRecords > 0 || records.length > 0
+    const absentDays = Math.max(0, requiredDates.size - presentDays)
+    const hasActivity = requiredDates.size > 0 || presentDays > 0 || openRecords > 0 || records.length > 0
 
     if (!hasActivity) continue
 
@@ -1575,8 +1613,6 @@ function monthCloseReport({ fromDate, toDate } = {}) {
       presentDays,
       absentDays,
       absentMarkedDays,
-      leaveDays,
-      unpaidLeaveDays,
       lateMinutes,
       earlyLeaveMinutes,
       workedMinutes,
@@ -1588,8 +1624,6 @@ function monthCloseReport({ fromDate, toDate } = {}) {
     totals.requiredDays += row.requiredDays
     totals.presentDays += row.presentDays
     totals.absentDays += row.absentDays
-    totals.leaveDays += row.leaveDays
-    totals.unpaidLeaveDays += row.unpaidLeaveDays
     totals.lateMinutes += row.lateMinutes
     totals.earlyLeaveMinutes += row.earlyLeaveMinutes
     totals.workedMinutes += row.workedMinutes
@@ -1628,19 +1662,6 @@ function markAbsences({ fromDate, toDate, actor } = {}) {
         .map(row => `${row.employee_id}|${row.record_date}`)
     )
 
-    const leaveRows = db
-      .prepare("SELECT * FROM leaves WHERE end_date >= ? AND start_date <= ?")
-      .all(from, to)
-    const leaveDatesByEmployee = new Map()
-    for (const leave of leaveRows) {
-      const overlapStart = leave.start_date > from ? leave.start_date : from
-      const overlapEnd = leave.end_date < effectiveTo ? leave.end_date : effectiveTo
-      if (overlapEnd < overlapStart) continue
-      const dates = leaveDatesByEmployee.get(leave.employee_id) ?? new Set()
-      for (const key of shift.workingDayKeys(overlapStart, overlapEnd, settings.workDays)) dates.add(key)
-      leaveDatesByEmployee.set(leave.employee_id, dates)
-    }
-
     const insert = db.prepare(`
       INSERT INTO attendance_records
         (id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes, status, notes, created_at, updated_at, late_minutes, early_leave_minutes)
@@ -1654,10 +1675,9 @@ function markAbsences({ fromDate, toDate, actor } = {}) {
       const employee = mapEmployee(employeeRow)
       const startKey = employeeStartKey(employeeRow)
       const requiredStart = startKey && startKey > from ? startKey : from
-      const leaveDates = leaveDatesByEmployee.get(employee.id) ?? new Set()
 
       for (const key of shift.workingDayKeys(requiredStart, effectiveTo, settings.workDays)) {
-        if (existing.has(`${employee.id}|${key}`) || leaveDates.has(key)) continue
+        if (existing.has(`${employee.id}|${key}`)) continue
         const result = insert.run(newId("att"), employee.id, key, stamp, stamp)
         if (Number(result?.changes ?? 0) > 0) inserted += 1
       }
@@ -1708,7 +1728,6 @@ function dataCounts() {
   return {
     employees: count("SELECT COUNT(*) AS total FROM employees"),
     attendance: count("SELECT COUNT(*) AS total FROM attendance_records"),
-    leaves: count("SELECT COUNT(*) AS total FROM leaves"),
     payslips: count("SELECT COUNT(*) AS total FROM payslips")
   }
 }
@@ -1721,9 +1740,11 @@ function exportAll() {
   const db = getDb()
   return {
     settings: { ...mapSettings(rawSettingsRow(db)), passwordHash: rawSettingsRow(db).admin_password_hash },
-    employees: db.prepare("SELECT * FROM employees ORDER BY created_at").all().map(mapEmployee),
+    employees: db.prepare("SELECT * FROM employees ORDER BY created_at").all().map(row => ({
+      ...mapEmployee(row),
+      pinHash: row.pin_hash ?? ""
+    })),
     attendance: attendanceQuery(db, {}),
-    leaves: leaveQuery(db, {}),
     payslips: payslipQuery(db, {})
   }
 }
@@ -1732,13 +1753,12 @@ function importAll(data, actor) {
   return withTransaction(db => {
     db.exec("DELETE FROM break_logs")
     db.exec("DELETE FROM attendance_records")
-    db.exec("DELETE FROM leaves")
     db.exec("DELETE FROM payslips")
     db.exec("DELETE FROM employees")
 
     const insertEmployee = db.prepare(`
-      INSERT INTO employees (id, full_name, employee_code, phone, department, salary_type, base_rate_minor, is_active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO employees (id, full_name, employee_code, phone, department, salary_type, base_rate_minor, is_active, pin_hash, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     for (const employee of data.employees) {
       insertEmployee.run(
@@ -1750,6 +1770,7 @@ function importAll(data, actor) {
         SALARY_TYPES.includes(employee.salaryType) ? employee.salaryType : "custom",
         toMinor(employee.baseRateMinor),
         employee.isActive ? 1 : 0,
+        employee.pinHash ?? "",
         employee.createdAt ?? nowIso(),
         employee.updatedAt ?? employee.createdAt ?? nowIso()
       )
@@ -1757,8 +1778,8 @@ function importAll(data, actor) {
 
     const insertAttendance = db.prepare(`
       INSERT INTO attendance_records
-        (id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes, status, notes, created_at, updated_at, late_minutes, early_leave_minutes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes, status, notes, created_at, updated_at, late_minutes, early_leave_minutes, punch_in_photo, punch_out_photo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const insertBreak = db.prepare(`
       INSERT INTO break_logs (id, attendance_id, break_start_at, break_end_at, duration_minutes)
@@ -1778,7 +1799,9 @@ function importAll(data, actor) {
         record.createdAt ?? nowIso(),
         record.updatedAt ?? nowIso(),
         toInteger(record.lateMinutes ?? 0, { min: 0, max: 24 * 60 }),
-        toInteger(record.earlyLeaveMinutes ?? 0, { min: 0, max: 24 * 60 })
+        toInteger(record.earlyLeaveMinutes ?? 0, { min: 0, max: 24 * 60 }),
+        record.punchInPhoto ?? null,
+        record.punchOutPhoto ?? null
       )
       for (const breakRow of record.breaks ?? []) {
         insertBreak.run(
@@ -1791,32 +1814,13 @@ function importAll(data, actor) {
       }
     }
 
-    const insertLeave = db.prepare(`
-      INSERT INTO leaves (id, employee_id, leave_type, start_date, end_date, days, is_paid, reason, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-    for (const leave of data.leaves) {
-      insertLeave.run(
-        leave.id,
-        leave.employeeId,
-        LEAVE_TYPES.includes(leave.leaveType) ? leave.leaveType : "unpaid",
-        leave.startDate,
-        leave.endDate,
-        toInteger(leave.days, { min: 1, max: 366 }),
-        leave.isPaid ? 1 : 0,
-        leave.reason ?? "",
-        leave.createdAt ?? nowIso(),
-        leave.createdAt ?? nowIso()
-      )
-    }
-
     const insertPayslip = db.prepare(`
       INSERT INTO payslips (
         id, number, employee_id, employee_name, employee_code, department, salary_type, base_rate_minor,
-        period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes, unpaid_leave_days,
+        period_start, period_end, worked_days, worked_minutes, break_minutes, overtime_minutes,
         base_salary_minor, overtime_amount_minor, bonuses_minor, deductions_minor, net_amount_minor,
         payment_date, payment_method, notes, is_signed, signed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const seenPayslipPeriods = new Set()
     const payslipsToImport = []
@@ -1848,7 +1852,6 @@ function importAll(data, actor) {
         toInteger(payslip.workedMinutes, { min: 0, max: 366 * 24 * 60 }),
         toInteger(payslip.breakMinutes, { min: 0, max: 366 * 24 * 60 }),
         toInteger(payslip.overtimeMinutes, { min: 0, max: 366 * 24 * 60 }),
-        toInteger(payslip.unpaidLeaveDays, { min: 0, max: 366 }),
         toMinor(payslip.baseSalaryMinor),
         toMinor(payslip.overtimeAmountMinor),
         toMinor(payslip.bonusesMinor),
@@ -1918,7 +1921,6 @@ function updateSettingsInTransaction(db, settings) {
 
 module.exports = {
   SALARY_TYPES,
-  LEAVE_TYPES,
   PAYMENT_METHODS,
   listAuditLogs,
   getSettings,
@@ -1944,10 +1946,6 @@ module.exports = {
   monthCloseReport,
   markAbsences,
   clearAbsences,
-  listLeaves,
-  saveLeave,
-  deleteLeave,
-  unpaidLeaveDaysInRange,
   listPayslips,
   savePayslip,
   setPayslipSigned,

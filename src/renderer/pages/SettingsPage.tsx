@@ -21,6 +21,7 @@ import { useAppStore } from "../store/useAppStore"
 import { AppInfo, BackupEntry, BackupPreview, BackupStatus, CompanySettings, Language, UpdaterStatus } from "../types"
 import { FeedbackBanner, FeedbackTone } from "../components/FeedbackBanner"
 import { RestorePreviewDialog } from "../components/RestorePreviewDialog"
+import { LocalizedTimeInput } from "../components/LocalizedTemporalInput"
 import { formatFileSize } from "../services/format"
 
 interface SettingsPageProps {
@@ -290,7 +291,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ settings, onSessionE
           exportedAt: pendingRestore.entry.createdAt,
           schemaVersion: pendingRestore.entry.schemaVersion ?? 0,
           formatVersion: 1,
-          counts: pendingRestore.entry.counts ?? { employees: 0, attendance: 0, leaves: 0, payslips: 0 },
+          counts: pendingRestore.entry.counts ?? { employees: 0, attendance: 0, payslips: 0 },
           attendanceFrom: null,
           attendanceTo: null
         }
@@ -444,13 +445,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ settings, onSessionE
                 <label className="mb-2 block text-xs font-medium text-slate-400" htmlFor="settings-shift-start">
                   {t("settings.shiftStartTime")}
                 </label>
-                <input
+                <LocalizedTimeInput
                   id="settings-shift-start"
-                  type="time"
                   required
-                  dir="ltr"
                   value={shiftStart}
-                  onChange={event => setShiftStart(event.target.value)}
+                  lang={lang}
+                  onChange={setShiftStart}
                   className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-3 py-2.5 font-mono text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
                 />
               </div>
@@ -458,13 +458,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ settings, onSessionE
                 <label className="mb-2 block text-xs font-medium text-slate-400" htmlFor="settings-shift-end">
                   {t("settings.shiftEndTime")}
                 </label>
-                <input
+                <LocalizedTimeInput
                   id="settings-shift-end"
-                  type="time"
                   required
-                  dir="ltr"
                   value={shiftEnd}
-                  onChange={event => setShiftEnd(event.target.value)}
+                  lang={lang}
+                  onChange={setShiftEnd}
                   className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-3 py-2.5 font-mono text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
                 />
               </div>

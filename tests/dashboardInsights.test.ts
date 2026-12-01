@@ -7,7 +7,11 @@ const database = require("../src/main/db/index.cjs") as {
   closeDatabase: () => void
   getDb: () => {
     exec: (sql: string) => void
-    prepare: (sql: string) => { get: (...params: unknown[]) => any; all: (...params: unknown[]) => any[] }
+    prepare: (sql: string) => {
+      get: (...params: unknown[]) => any
+      all: (...params: unknown[]) => any[]
+      run: (...params: unknown[]) => any
+    }
   }
 }
 const repositories = require("../src/main/db/repositories.cjs")
@@ -18,17 +22,22 @@ function resetDatabase(): void {
   const db = database.getDb()
   db.exec("DELETE FROM break_logs")
   db.exec("DELETE FROM attendance_records")
-  db.exec("DELETE FROM leaves")
   db.exec("DELETE FROM payslips")
   db.exec("DELETE FROM employees")
   db.exec("DELETE FROM audit_logs")
 }
 
 function seedEmployee(fullName: string, employeeCode: string, department: string) {
-  return repositories.saveEmployee(
+  const employee = repositories.saveEmployee(
     { fullName, employeeCode, department, salaryType: "hourly", baseRateMinor: 5000 },
     "test"
   )
+  setEmployeeStart(employee.id, "2026-01-01T12:00:00.000Z")
+  return employee
+}
+
+function setEmployeeStart(employeeId: string, createdAt: string) {
+  database.getDb().prepare("UPDATE employees SET created_at = ? WHERE id = ?").run(createdAt, employeeId)
 }
 
 function seedShift(employeeId: string, day: number) {
@@ -166,7 +175,7 @@ describe("dashboard insights", () => {
     expect(overtimeAmount.get("2026-03")).toBe(1000)
   })
 
-  it("computes the month-to-date absence rate from expected working days, attendance and leave", () => {
+  it("computes the month-to-date absence rate from expected working days and attendance", () => {
     const first = seedEmployee("Ali", "EMP-1", "Operations")
     const second = seedEmployee("Sara", "EMP-2", "Operations")
     const third = seedEmployee("Noor", "EMP-3", "Sales")
@@ -175,24 +184,17 @@ describe("dashboard insights", () => {
     seedShift(first.id, 10)
     seedShift(second.id, 9)
     seedShift(second.id, 10)
-    repositories.saveLeave(
-      { employeeId: third.id, leaveType: "paid", startDate: "2026-03-09", endDate: "2026-03-10", isPaid: true },
-      "test"
-    )
-
     const insights = repositories.dashboardInsights({ today: TODAY, months: 6 })
 
     expect(insights.absence).toMatchObject({
-      expectedDays: 30,
-      presentDays: 4,
-      leaveDays: 2,
-      absentDays: 24,
-      rate: 0.8,
+      expectedDays: 27,
+      presentDays: 2,
+      absentDays: 25,
+      rate: 0.926,
       activeEmployees: 3,
-      workingDays: 10,
+      workingDays: 9,
       hasData: true
     })
-    expect(insights.absence.expectedDays).toBe(insights.absence.workingDays * insights.absence.activeEmployees)
     expect(insights.hoursByEmployee).toHaveLength(2)
     expect(insights.hoursByEmployee[0].minutes).toBe(16 * 60)
   })
@@ -259,20 +261,18 @@ describe("dashboard month window", () => {
 })
 
 describe("absence calculation", () => {
-  it("clamps an over-covered month to zero absence instead of a negative rate", () => {
+  it("clamps over-covered attendance to zero absence instead of a negative rate", () => {
     expect(
       repositories.absenceSummary({
         expectedDays: 10,
-        presentDays: 8,
-        leaveDays: 5,
+        presentDays: 12,
         activeEmployees: 2,
         workingDays: 6,
         workDaysPerWeek: 5
       })
     ).toEqual({
       expectedDays: 10,
-      presentDays: 8,
-      leaveDays: 5,
+      presentDays: 12,
       absentDays: 0,
       rate: 0,
       activeEmployees: 2,
@@ -284,11 +284,10 @@ describe("absence calculation", () => {
 
   it("reports an explicit empty month with zeros instead of NaN", () => {
     expect(
-      repositories.absenceSummary({ expectedDays: 0, presentDays: 0, leaveDays: 0, activeEmployees: 3, workDaysPerWeek: 5 })
+      repositories.absenceSummary({ expectedDays: 0, presentDays: 0, activeEmployees: 3, workDaysPerWeek: 5 })
     ).toEqual({
       expectedDays: 0,
       presentDays: 0,
-      leaveDays: 0,
       absentDays: 0,
       rate: 0,
       activeEmployees: 3,
@@ -311,20 +310,57 @@ describe("absence calculation", () => {
     const active = seedEmployee("Ali", "EMP-1", "Operations")
     const inactive = seedEmployee("Sara", "EMP-2", "Sales")
     repositories.setEmployeeActive(inactive.id, false, "test")
-    seedShift(active.id, 10)
+    seedShift(active.id, 9)
 
     const insights = repositories.dashboardInsights({ today: TODAY, months: 1 })
 
     expect(insights.absence).toMatchObject({
       activeEmployees: 1,
-      expectedDays: 10,
+      expectedDays: 9,
       presentDays: 1,
-      leaveDays: 0,
-      absentDays: 9,
-      rate: 0.9,
-      workingDays: 10,
+      absentDays: 8,
+      rate: 0.889,
+      workingDays: 9,
       hasData: true
     })
+  })
+
+  it("has no absence baseline before the first finished day of the month", () => {
+    seedEmployee("Fresh Month", "EMP-1", "Operations")
+
+    const insights = repositories.dashboardInsights({ today: "2026-04-01", months: 1 })
+
+    expect(insights.absence).toMatchObject({
+      expectedDays: 0,
+      presentDays: 0,
+      absentDays: 0,
+      workingDays: 0,
+      activeEmployees: 1,
+      hasData: false
+    })
+  })
+
+  it("uses hire dates, finished days and working-day punches for the absence rate", () => {
+    repositories.updateSettings({ workDays: [1, 2, 3, 4, 5] }, "test")
+    const veteran = seedEmployee("Veteran", "EMP-1", "Operations")
+    const newHire = seedEmployee("New hire", "EMP-2", "Operations")
+    setEmployeeStart(newHire.id, "2026-03-09T12:00:00.000Z")
+
+    seedShift(veteran.id, 7) // Saturday: not a working day
+    seedShift(veteran.id, 9) // Monday: present
+
+    const insights = repositories.dashboardInsights({ today: TODAY, months: 1 })
+
+    expect(insights.absence).toMatchObject({
+      activeEmployees: 2,
+      expectedDays: 7, // six company days for the veteran + one for the new hire
+      presentDays: 1, // the Saturday punch must not cover a working day
+      absentDays: 6,
+      rate: 0.857,
+      workingDays: 6, // today (unfinished) is excluded
+      hasData: true
+    })
+    expect(insights.absence.expectedDays).not.toBe(insights.absence.workingDays * insights.absence.activeEmployees)
   })
 
   it("sums department rows into one auditable total that matches direct SQL", () => {

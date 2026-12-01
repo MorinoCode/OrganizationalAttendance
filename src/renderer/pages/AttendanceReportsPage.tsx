@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronLeft, ChevronRight, Edit3, FileSpreadsheet, Loader2, Printer, Trash2, X } from "lucide-react"
+import { Camera, ChevronLeft, ChevronRight, Edit3, FileSpreadsheet, Loader2, Printer, Trash2, X } from "lucide-react"
 
 import { api } from "../services/api"
 import { errorKey, isApiError } from "../services/errors"
 import { exportAttendanceExcel } from "../services/excel"
-import { addDays, DatePreset, formatDuration, formatTime, getPresetDateRange, todayKey } from "../services/date"
+import { addDays, DatePreset, formatDate, formatDuration, formatTime, getPresetDateRange, todayKey } from "../services/date"
+import { displayedBreakMinutes, displayedNetMinutes } from "../services/liveAttendance"
 import { AttendanceRecord, AttendanceSummary, CompanySettings, Employee, ExportProgress, Language } from "../types"
 import { AttendanceCorrectionModal } from "../components/AttendanceCorrectionModal"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { FeedbackBanner, FeedbackTone } from "../components/FeedbackBanner"
+import { LocalizedDateInput } from "../components/LocalizedTemporalInput"
+import { ShiftPhotosModal } from "../components/ShiftPhotosModal"
 
 interface AttendanceReportsPageProps {
   settings: CompanySettings
@@ -34,12 +37,19 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
   const [activePreset, setActivePreset] = useState<DatePreset | null>("last30Days")
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<AttendanceRecord | null>(null)
+  const [viewingPhotos, setViewingPhotos] = useState<AttendanceRecord | null>(null)
   const [deleting, setDeleting] = useState<AttendanceRecord | null>(null)
   const [deletingBusy, setDeletingBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ tone: FeedbackTone; message: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const exportIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     try {
@@ -206,6 +216,11 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
                 breaks: totalBreaks
               })}
             </p>
+            {openRecords > 0 && (
+              <p className="mt-1 text-[0.68rem] text-[#e6b276]">
+                {t("attendance.summaryClosedOnly")}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -303,12 +318,12 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
             <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="filter-from">
               {t("attendance.fromDate")}
             </label>
-            <input
+            <LocalizedDateInput
               id="filter-from"
-              type="date"
               value={fromDate}
-              onChange={event => {
-                setFromDate(event.target.value)
+              lang={lang}
+              onChange={value => {
+                setFromDate(value)
                 setActivePreset(null)
                 setPage(1)
               }}
@@ -319,12 +334,12 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
             <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="filter-to">
               {t("attendance.toDate")}
             </label>
-            <input
+            <LocalizedDateInput
               id="filter-to"
-              type="date"
               value={toDate}
-              onChange={event => {
-                setToDate(event.target.value)
+              lang={lang}
+              onChange={value => {
+                setToDate(value)
                 setActivePreset(null)
                 setPage(1)
               }}
@@ -348,7 +363,7 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
               {selectedEmployee
                 ? `${t("employees.employeeReportTitle")}: ${selectedEmployee.fullName} (${selectedEmployee.employeeCode})`
                 : t("attendance.filterByDateRange")}{" "}
-              · {fromDate} → {toDate}
+              · {formatDate(fromDate, lang)} → {formatDate(toDate, lang)}
             </p>
           </div>
           <span className="rounded-lg bg-slate-800 px-3 py-1 font-mono text-xs font-bold text-blue-300">
@@ -391,13 +406,39 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
               ) : (
                 (printRecords ?? records).map(record => (
                   <tr key={record.id}>
-                    <td className="whitespace-nowrap font-mono text-[#ded4c6]">{record.recordDate}</td>
+                    <td className="whitespace-nowrap text-[#ded4c6]">{formatDate(record.recordDate, lang)}</td>
                     <td className="whitespace-nowrap font-semibold text-[#f0e9df]">{record.employeeName}</td>
-                    <td className="whitespace-nowrap font-mono text-[#78dcbc]">{formatTime(record.punchInAt, lang)}</td>
-                    <td className="whitespace-nowrap font-mono text-[#e6c98a]">{formatTime(record.punchOutAt, lang)}</td>
-                    <td className="whitespace-nowrap font-mono text-[#e6b276]">{record.breakMinutes}</td>
+                    <td className="whitespace-nowrap font-mono text-[#78dcbc]">
+                      <span>{formatTime(record.punchInAt, lang)}</span>
+                      {record.punchInPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setViewingPhotos(record)}
+                          title={t("attendance.viewPhotos")}
+                          aria-label={t("attendance.viewPhotos")}
+                          className="no-print ms-1.5 inline-flex items-center rounded border border-[rgba(70,195,159,0.3)] bg-[rgba(70,195,159,0.1)] p-1 text-[#78dcbc] transition-colors hover:bg-[rgba(70,195,159,0.22)]"
+                        >
+                          <Camera className="h-3 w-3" aria-hidden />
+                        </button>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap font-mono text-[#e6c98a]">
+                      <span>{formatTime(record.punchOutAt, lang)}</span>
+                      {record.punchOutPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setViewingPhotos(record)}
+                          title={t("attendance.viewPhotos")}
+                          aria-label={t("attendance.viewPhotos")}
+                          className="no-print ms-1.5 inline-flex items-center rounded border border-[rgba(214,171,91,0.3)] bg-[rgba(214,171,91,0.1)] p-1 text-[#e6c98a] transition-colors hover:bg-[rgba(214,171,91,0.22)]"
+                        >
+                          <Camera className="h-3 w-3" aria-hidden />
+                        </button>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap font-mono text-[#e6b276]">{displayedBreakMinutes(record, now)}</td>
                     <td className="whitespace-nowrap font-mono font-semibold text-[#c2a3d8]">
-                      {formatDuration(record.netMinutes, t("common.hours"), t("common.minutes"))}
+                      {formatDuration(displayedNetMinutes(record, now), t("common.hours"), t("common.minutes"))}
                     </td>
                     <td>
                       <span className="chip">
@@ -426,6 +467,17 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
                     </td>
                     <td className="no-print">
                       <div className="flex items-center justify-center gap-1.5">
+                        {(record.punchInPhoto || record.punchOutPhoto) && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingPhotos(record)}
+                            title={t("attendance.viewPhotos")}
+                            aria-label={t("attendance.viewPhotos")}
+                            className="rounded-lg border border-[rgba(70,195,159,0.3)] bg-[rgba(43,166,136,0.12)] p-1.5 text-[#78dcbc] transition-colors hover:bg-[rgba(43,166,136,0.25)]"
+                          >
+                            <Camera className="h-3.5 w-3.5" aria-hidden />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setEditing(record)}
@@ -487,11 +539,18 @@ export const AttendanceReportsPage: React.FC<AttendanceReportsPageProps> = ({ se
         onSessionEnded={onSessionEnded}
       />
 
+      <ShiftPhotosModal
+        record={viewingPhotos}
+        lang={lang}
+        onClose={() => setViewingPhotos(null)}
+        onSessionEnded={onSessionEnded}
+      />
+
       <ConfirmDialog
         isOpen={Boolean(deleting)}
         busy={deletingBusy}
         title={t("attendance.deleteRecord")}
-        message={`${deleting?.employeeName ?? ""} — ${deleting?.recordDate ?? ""}. ${t("attendance.confirmDeleteRecord")}`}
+        message={`${deleting?.employeeName ?? ""} — ${deleting?.recordDate ? formatDate(deleting.recordDate, lang) : ""}. ${t("attendance.confirmDeleteRecord")}`}
         confirmLabel={t("common.delete")}
         cancelLabel={t("common.cancel")}
         onConfirm={() => void handleDelete()}

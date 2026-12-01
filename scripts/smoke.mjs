@@ -256,10 +256,17 @@ function seedDatabase() {
     { fullName: "ريم السالم", employeeCode: "SM-3", department: "Operations", salaryType: "hourly", baseRateMinor: 5500 },
     "smoke"
   )
+  const fourth = repositories.saveEmployee(
+    { fullName: "فاطمة الزهراني", employeeCode: "SM-4", department: "Support", salaryType: "hourly", baseRateMinor: 5200 },
+    "smoke"
+  )
 
   const today = new Date()
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
-  const shiftStart = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 8, 0, 0).getTime()
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 8, 0, 0)
+  const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`
+  const monthStartKey = `${todayKey.slice(0, 7)}-01`
+  const shiftStart = yesterday.getTime()
   for (const employee of [first, second]) {
     repositories.punchIn(employee.id, { now: shiftStart })
     repositories.punchOut(employee.id, { now: shiftStart + 8 * 60 * 60 * 1000 })
@@ -298,6 +305,50 @@ function seedDatabase() {
   )
 
   const db = database.getDb()
+  const seededAt = `${monthStartKey}T12:00:00.000Z`
+  for (const employee of [first, second, third, fourth]) {
+    db.prepare("UPDATE employees SET created_at = ? WHERE id = ?").run(seededAt, employee.id)
+  }
+  // SM-4 starts this real smoke run already 40 minutes into a shift and 30
+  // minutes into a break, so the kiosk must show break=30 and net=10.
+  const now = Date.now()
+  const nowIso = new Date(now).toISOString()
+  db.prepare(`
+    INSERT INTO attendance_records (
+      id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes,
+      late_minutes, early_leave_minutes, status, notes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, NULL, 0, 0, 0, 0, 'on_break', '', ?, ?)
+  `).run("smoke-sm4-open", fourth.id, todayKey, now - 40 * 60_000, nowIso, nowIso)
+  db.prepare(`
+    INSERT INTO break_logs (id, attendance_id, break_start_at, break_end_at, duration_minutes)
+    VALUES (?, ?, ?, NULL, 0)
+  `).run("smoke-sm4-break", "smoke-sm4-open", now - 30 * 60_000)
+
+  // Real-scale data for the unpaged dashboard/report path: 33k rows in the
+  // previous year, outside the report's default 30-day window.
+  const BULK_ROWS = 33_010
+  const bulkFrom = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 300)
+  const bulkTo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 60)
+  const dateKey = date =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  const insertBulk = db.prepare(`
+    INSERT INTO attendance_records (
+      id, employee_id, record_date, punch_in_at, punch_out_at, break_minutes, net_minutes,
+      late_minutes, early_leave_minutes, status, notes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 0, 480, 0, 0, 'completed', '', ?, ?)
+  `)
+  db.exec("BEGIN")
+  for (let index = 0; index < BULK_ROWS; index += 1) {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 60 - Math.floor(index / 140), 8, 0, 0)
+    const start = date.getTime()
+    insertBulk.run(`smoke-bulk-${index}`, first.id, dateKey(date), start, start + 8 * 60 * 60 * 1000, nowIso, nowIso)
+  }
+  db.exec("COMMIT")
+  const bulkRows = repositories.listAttendance({ fromDate: dateKey(bulkFrom), toDate: dateKey(bulkTo) })
+  if (bulkRows.length !== BULK_ROWS) {
+    throw new Error(`large attendance range returned ${bulkRows.length} of ${BULK_ROWS} rows`)
+  }
+
   const departmentRows = db
     .prepare(
       `SELECT COALESCE(NULLIF(TRIM(department), ''), '-') AS department,
@@ -321,7 +372,6 @@ function seedDatabase() {
        ORDER BY month`
     )
     .all()
-  const monthStartKey = `${todayKey.slice(0, 7)}-01`
   const presentDays = Number(
     db
       .prepare(
@@ -333,10 +383,10 @@ function seedDatabase() {
            GROUP BY a.employee_id, a.record_date
          )`
       )
-      .get(monthStartKey, todayKey).n
+      .get(monthStartKey, yesterdayKey).n
   )
-  const workingDays = today.getDate() // the smoke seed works every day of the week
-  const activeEmployees = 3
+  const workingDays = Math.max(0, today.getDate() - 1) // finished days only; every day is a working day here
+  const activeEmployees = 4
   const expectedDays = workingDays * activeEmployees
   const absentDays = Math.max(0, expectedDays - presentDays)
 
@@ -361,7 +411,6 @@ function seedDatabase() {
       workingDays,
       expectedDays,
       presentDays,
-      leaveDays: 0,
       absentDays,
       rate: expectedDays > 0 ? Math.round((absentDays / expectedDays) * 1000) / 1000 : 0,
       activeEmployees
@@ -369,7 +418,7 @@ function seedDatabase() {
   }
 
   database.closeDatabase()
-  return { first, second, third, payslip, todayKey, expected }
+  return { first, second, third, fourth, payslip, todayKey, yesterdayKey, monthStartKey, expected, scaleRows: bulkRows.length }
 }
 
 function openReadOnlyDatabase() {
@@ -377,57 +426,37 @@ function openReadOnlyDatabase() {
   return new DatabaseSync(path.join(dataDir, "hozor_ghiab.db"), { readOnly: true })
 }
 
-function readOpenShift(seed) {
+function readAttendanceState(seed, employeeId) {
   const db = openReadOnlyDatabase()
   try {
-    return (
-      db
-        .prepare(
-          `SELECT record_date, punch_in_at, punch_out_at
-           FROM attendance_records
-           WHERE employee_id = ? AND record_date = ?
-           LIMIT 1`
-        )
-        .get(seed.third.id, seed.todayKey) ?? null
-    )
+    const row = db
+      .prepare(
+        `SELECT id, record_date, punch_in_at, punch_out_at, status, break_minutes, net_minutes
+         FROM attendance_records
+         WHERE employee_id = ? AND record_date = ?
+         ORDER BY punch_in_at DESC
+         LIMIT 1`
+      )
+      .get(employeeId, seed.todayKey) ?? null
+    if (!row) return null
+    const breakLogs = db
+      .prepare("SELECT COUNT(*) AS n FROM break_logs WHERE attendance_id = ?")
+      .get(row.id)
+    const openBreakLogs = db
+      .prepare("SELECT COUNT(*) AS n FROM break_logs WHERE attendance_id = ? AND break_end_at IS NULL")
+      .get(row.id)
+    return {
+      ...row,
+      breakLogCount: Number(breakLogs?.n ?? 0),
+      openBreakLogCount: Number(openBreakLogs?.n ?? 0)
+    }
   } finally {
     db.close()
   }
 }
 
-function readAbsenceExpectation(seed) {
-  const db = openReadOnlyDatabase()
-  try {
-    const monthStart = `${seed.todayKey.slice(0, 7)}-01`
-    const presentDays = Number(
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM (
-             SELECT a.employee_id, a.record_date
-             FROM attendance_records a
-             JOIN employees e ON e.id = a.employee_id
-             WHERE a.record_date >= ? AND a.record_date <= ? AND a.punch_in_at IS NOT NULL AND e.is_active = 1
-             GROUP BY a.employee_id, a.record_date
-           )`
-        )
-        .get(monthStart, seed.todayKey).n
-    )
-    const activeEmployees = Number(db.prepare("SELECT COUNT(*) AS n FROM employees WHERE is_active = 1").get().n)
-    const workingDays = new Date().getDate()
-    const expectedDays = workingDays * activeEmployees
-    const absentDays = Math.max(0, expectedDays - presentDays)
-    return {
-      workingDays,
-      expectedDays,
-      presentDays,
-      leaveDays: 0,
-      absentDays,
-      rate: expectedDays > 0 ? Math.round((absentDays / expectedDays) * 1000) / 1000 : 0,
-      activeEmployees
-    }
-  } finally {
-    db.close()
-  }
+function readOpenShift(seed) {
+  return readAttendanceState(seed, seed.third.id)
 }
 
 function readPayslipExpectation(seed) {
@@ -460,7 +489,9 @@ async function main() {
   fs.rmSync(path.join(root, ".smoke-tmp"), { recursive: true, force: true })
   const seed = seedDatabase()
   log(`seeded throwaway database in ${path.relative(root, dataDir)}`)
-  console.log(`  PASS  database seed — 2 completed shifts, 1 idle employee, 1 payslip (${seed.payslip.number})`)
+  console.log(`  PASS  database seed — 4 employees, 2 completed yesterday, 1 open break (SM-4), 1 idle employee, 1 payslip (${seed.payslip.number})`)
+  if (seed.scaleRows !== 33_010) fail("attendance scale", `unpaged year read returned ${seed.scaleRows} rows`)
+  pass("attendance scale", "33,010-row unpaged list returned without a SQL variable-limit failure")
 
   await assertPortFree(cdpPort, "CDP")
 
@@ -592,14 +623,28 @@ async function main() {
           afterIn = text()
           if (/(على رأس العمل|در حال کار|Working)/i.test(afterIn)) break
         }
+        const breakLabels = ["بدء استراحة", "شروع استراحت", "Start break"]
+        const startBreak = [...document.querySelectorAll("button")].find(
+          node => breakLabels.includes((node.textContent || "").trim()) && !node.disabled
+        )
+        if (!startBreak) return { error: "no-start-break", punchedIn: true, text: text().slice(0, 300) }
+        startBreak.click()
+        let afterBreak = ""
+        for (let i = 0; i < 40; i += 1) {
+          await sleep(250)
+          afterBreak = text()
+          if (/(في استراحة|در استراحت|در حال استراحت|On break)/i.test(afterBreak)) break
+        }
         return {
           punchedIn: /(على رأس العمل|در حال کار|Working)/i.test(afterIn),
+          onBreak: /(في استراحة|در استراحت|در حال استراحت|On break)/i.test(afterBreak),
           afterIn: afterIn.slice(0, 300)
         }
       })()`
     )
     if (kiosk?.error) fail("kiosk punch in", `${kiosk.error} :: ${kiosk.text ?? ""}`)
     if (!kiosk.punchedIn) fail("kiosk punch in", "no working/break state after punch")
+    if (!kiosk.onBreak) fail("kiosk punch in", "SM-3 did not enter the on-break state")
 
     const persistedShift = readOpenShift(seed)
     if (!persistedShift) {
@@ -618,15 +663,73 @@ async function main() {
     if (
       persistedShift.punch_in_at === null ||
       persistedShift.punch_in_at === undefined ||
-      persistedShift.punch_out_at !== null
+      persistedShift.punch_out_at !== null ||
+      persistedShift.status !== "on_break" ||
+      persistedShift.openBreakLogCount !== 1
     ) {
-      fail("kiosk punch in", `database row is not an open shift: ${JSON.stringify(persistedShift)}`)
+      fail("kiosk punch in", `database row is not an open on-break shift: ${JSON.stringify(persistedShift)}`)
     }
-    seed.expected.absence = readAbsenceExpectation(seed)
     pass(
       "kiosk punch in",
-      `SM-3 shift persisted to the smoke database on ${persistedShift.record_date} with punch_out_at null`
+      `SM-3 shift persisted on ${persistedShift.record_date} with an open break log`
     )
+
+    const breakCycle = await evaluate(
+      client,
+      `(async () => {
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+        const text = () => document.body.innerText
+        const card = [...document.querySelectorAll("button")].find(node => (node.textContent || "").includes("SM-4"))
+        if (!card) return { error: "no-sm4-card", text: text().slice(0, 300) }
+        card.click()
+        await sleep(1200)
+        const metric = id => {
+          const node = document.querySelector('[data-testid="' + id + '"]')
+          return node ? Number(node.getAttribute("data-minutes")) : null
+        }
+        const before = { breakMinutes: metric("kiosk-break"), netMinutes: metric("kiosk-net") }
+        const endLabels = ["إنهاء الاستراحة", "پایان استراحت", "End break"]
+        const endBreak = [...document.querySelectorAll("button")].find(
+          node => endLabels.includes((node.textContent || "").trim()) && !node.disabled
+        )
+        if (!endBreak) return { error: "no-end-break", before, text: text().slice(0, 300) }
+        endBreak.click()
+        let afterEndText = ""
+        for (let i = 0; i < 40; i += 1) {
+          await sleep(250)
+          afterEndText = text()
+          if (/(على رأس العمل|در حال کار|Working)/i.test(afterEndText)) break
+        }
+        const afterEnd = { breakMinutes: metric("kiosk-break"), netMinutes: metric("kiosk-net") }
+        const finishLabels = ["تسجيل خروج", "پایان شیفت", "Finish shift"]
+        const finish = [...document.querySelectorAll("button")].find(
+          node => finishLabels.includes((node.textContent || "").trim()) && !node.disabled
+        )
+        if (!finish) return { error: "no-finish-shift", before, afterEnd, text: text().slice(0, 300) }
+        finish.click()
+        await sleep(1200)
+        return { before, afterEnd, finished: /(انتهى الدوام|پایان یافت|Shift finished)/i.test(text()) }
+      })()`
+    )
+    if (breakCycle?.error) fail("kiosk break cycle", `${breakCycle.error} :: ${breakCycle.text ?? ""}`)
+    if (breakCycle.before.breakMinutes !== 30 || breakCycle.before.netMinutes !== 10) {
+      fail(
+        "kiosk live break",
+        `SM-4 seeded 40 minutes with a 30-minute running break showed break=${breakCycle.before.breakMinutes} net=${breakCycle.before.netMinutes}`
+      )
+    }
+    if (breakCycle.afterEnd.breakMinutes !== 30 || breakCycle.afterEnd.netMinutes !== 10) {
+      fail(
+        "kiosk live break",
+        `after ending the break SM-4 showed break=${breakCycle.afterEnd.breakMinutes} net=${breakCycle.afterEnd.netMinutes}`
+      )
+    }
+    const sm4 = readAttendanceState(seed, seed.fourth.id)
+    if (!sm4 || sm4.status !== "completed" || Number(sm4.break_minutes) !== 30 || Number(sm4.net_minutes) !== 10) {
+      fail("kiosk break cycle", `SM-4 database row after punch-out: ${JSON.stringify(sm4)}`)
+    }
+    pass("kiosk live break", "40-minute shift minus a 30-minute running break = 30 break / 10 net minutes, not 0 or 60")
+    pass("kiosk break cycle", "SM-4 ended the break and punched out with 30 break / 10 net minutes persisted")
     const login = await evaluate(
       client,
       `(async () => {
@@ -682,7 +785,7 @@ async function main() {
       `(async () => {
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
         const panel = [...document.querySelectorAll("button, a")].find(node =>
-          /لوحة التحكم|لوحة الإدارة|Admin dashboard|Dashboard/i.test((node.textContent || "").trim())
+          /لوحة المؤشرات|داشبورد تحلیلی|Overview|Admin dashboard|Dashboard/i.test((node.textContent || "").trim())
         )
         if (panel) {
           panel.click()
@@ -707,9 +810,79 @@ async function main() {
     ].filter(Boolean)
     if (missingPanels.length > 0) fail("dashboard analytics", `missing panels: ${missingPanels.join(", ")}`)
     if (!dashboard.hasDepartment) fail("dashboard analytics", "department cost rows are empty")
-    if (!dashboard.hasAbsencePercent) fail("dashboard analytics", "absence rate percentage not rendered")
-    if (dashboard.showsEmptyState) fail("dashboard analytics", "panels fell back to the empty state with data present")
-    pass("dashboard analytics", `department costs, overtime trend and absence rate rendered (${dashboard.absenceSample})`)
+    const hasFinishedAbsenceDays = seed.expected.absence.expectedDays > 0
+    if (hasFinishedAbsenceDays && !dashboard.hasAbsencePercent) {
+      fail("dashboard analytics", "absence rate percentage not rendered")
+    }
+    if (hasFinishedAbsenceDays && dashboard.showsEmptyState) {
+      fail("dashboard analytics", "panels fell back to the empty state with data present")
+    }
+    pass("dashboard analytics", `department costs, overtime trend and absence rate rendered (${dashboard.absenceSample || "no finished days yet"})`)
+
+    const modalA11y = await evaluate(
+      client,
+      `(async () => {
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+        const employeesTab = [...document.querySelectorAll('[role="tab"]')].find(node =>
+          /الموظفون|کارمندان|Employees/i.test((node.textContent || "").trim())
+        )
+        if (!employeesTab) return { error: "no-employees-tab" }
+        employeesTab.click()
+        await sleep(1200)
+        const addButton = [...document.querySelectorAll("button")].find(node =>
+          /إضافة موظف|افزودن کارمند|Add employee/i.test((node.textContent || "").trim())
+        )
+        if (!addButton) return { error: "no-add-button" }
+        addButton.click()
+        await sleep(700)
+        const dialog = document.querySelector('[role="dialog"][aria-labelledby="employee-form-title"]')
+        if (!dialog) return { error: "no-employee-dialog" }
+        const activeInitially = dialog.contains(document.activeElement)
+        const setValue = (element, value) => {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set
+          setter.call(element, value)
+          element.dispatchEvent(new Event("input", { bubbles: true }))
+        }
+        setValue(dialog.querySelector("#employee-name"), "Smoke duplicate")
+        setValue(dialog.querySelector("#employee-code"), "SM-1")
+        dialog.querySelector("form").requestSubmit()
+        let alertText = null
+        for (let i = 0; i < 40; i += 1) {
+          await sleep(200)
+          const alert = dialog.querySelector('[role="alert"]')
+          if (alert) {
+            alertText = (alert.textContent || "").trim()
+            break
+          }
+        }
+        const focusables = [...dialog.querySelectorAll("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])")]
+          .filter(element => element.getClientRects().length > 0)
+        if (focusables.length > 0) {
+          const last = focusables[focusables.length - 1]
+          last.focus()
+          last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }))
+        }
+        const trapped = dialog.contains(document.activeElement)
+        const cancel = [...dialog.querySelectorAll("button")].find(node =>
+          /إلغاء|لغو|Cancel/i.test((node.textContent || "").trim())
+        )
+        if (cancel) cancel.click()
+        await sleep(300)
+        const overview = [...document.querySelectorAll('[role="tab"]')].find(node =>
+          /لوحة المؤشرات|داشبورد تحلیلی|Overview/i.test((node.textContent || "").trim())
+        )
+        if (overview) overview.click()
+        await sleep(600)
+        return { activeInitially, alertText, trapped }
+      })()`
+    )
+    if (modalA11y?.error) fail("modal accessibility", modalA11y.error)
+    if (!modalA11y.activeInitially) fail("modal accessibility", "focus did not move into the employee dialog")
+    if (!modalA11y.trapped) fail("modal accessibility", "Tab escaped the employee dialog")
+    if (!modalA11y.alertText || !/مستخدم|استفاده|already|duplicate|in use/i.test(modalA11y.alertText)) {
+      fail("modal accessibility", `inline save error was not visible: ${JSON.stringify(modalA11y.alertText)}`)
+    }
+    pass("modal accessibility", `focus entered and stayed in the dialog; inline error: ${modalA11y.alertText.slice(0, 80)}`)
 
     const reports = await evaluate(
       client,
@@ -722,8 +895,10 @@ async function main() {
           overtimeMinutes: attr(node, "data-overtime-minutes")
         }))
         const absencePanel = byId("absence-rate")
+        const hasAbsenceRate = Boolean(absencePanel?.querySelector("[data-rate]"))
         return {
           departments,
+          hasAbsenceRate,
           totalNetMinor: attr(byId("department-costs-total"), "data-amount-minor"),
           overtimeTotalMinutes: attr(byId("overtime-total"), "data-minutes"),
           overtimeTotalAmountMinor: attr(byId("overtime-total"), "data-amount-minor"),
@@ -732,15 +907,14 @@ async function main() {
             minutes: attr(node, "data-minutes"),
             amountMinor: attr(node, "data-amount-minor")
           })),
-          absence: {
+          absence: hasAbsenceRate ? {
             rate: attr(absencePanel?.querySelector("[data-rate]"), "data-rate"),
             expectedDays: attr(absencePanel?.querySelector("[data-expected-days]"), "data-expected-days"),
             presentDays: attr(absencePanel?.querySelector("[data-present-days]"), "data-present-days"),
-            leaveDays: attr(absencePanel?.querySelector("[data-leave-days]"), "data-leave-days"),
             absentDays: attr(absencePanel?.querySelector("[data-absent-days]"), "data-absent-days"),
             workingDays: attr(absencePanel?.querySelector("[data-working-days]"), "data-working-days"),
             activeEmployees: attr(absencePanel?.querySelector("[data-active-employees]"), "data-active-employees")
-          }
+          } : null
         }
       })()`
     )
@@ -797,24 +971,75 @@ async function main() {
 
     const absence = reports.absence
     const expectedAbsence = seed.expected.absence
-    if (
-      absence.workingDays !== expectedAbsence.workingDays ||
-      absence.activeEmployees !== expectedAbsence.activeEmployees ||
-      absence.expectedDays !== expectedAbsence.expectedDays ||
-      absence.presentDays !== expectedAbsence.presentDays ||
-      absence.leaveDays !== expectedAbsence.leaveDays ||
-      absence.absentDays !== expectedAbsence.absentDays ||
-      absence.rate !== expectedAbsence.rate
-    ) {
-      fail("absence rate report", `rendered ${JSON.stringify(absence)} but SQL/formula gives ${JSON.stringify(expectedAbsence)}`)
+    if (expectedAbsence.expectedDays > 0) {
+      if (!absence) fail("absence rate report", "absence panel rendered no data despite finished working days")
+      if (
+        absence.workingDays !== expectedAbsence.workingDays ||
+        absence.activeEmployees !== expectedAbsence.activeEmployees ||
+        absence.expectedDays !== expectedAbsence.expectedDays ||
+        absence.presentDays !== expectedAbsence.presentDays ||
+        absence.absentDays !== expectedAbsence.absentDays ||
+        absence.rate !== expectedAbsence.rate
+      ) {
+        fail("absence rate report", `rendered ${JSON.stringify(absence)} but SQL/formula gives ${JSON.stringify(expectedAbsence)}`)
+      }
+      if (absence.rate <= 0 || absence.absentDays <= 0) {
+        fail("absence rate report", "seeded month should show a non-zero absence rate")
+      }
+      pass(
+        "absence rate report",
+        `${absence.absentDays}/${absence.expectedDays} absent days = ${absence.rate} across ${absence.activeEmployees} active employees`
+      )
+    } else {
+      pass("absence rate report", "no finished days in the current month yet; the panel correctly shows no data")
     }
-    if (absence.rate <= 0 || absence.absentDays <= 0) {
-      fail("absence rate report", "seeded month should show a non-zero absence rate")
-    }
-    pass(
-      "absence rate report",
-      `${absence.absentDays}/${absence.expectedDays} absent days = ${absence.rate} (workingDays x activeEmployees)`
+
+    const correction = await evaluate(
+      client,
+      `(async () => {
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+        const text = () => document.body.innerText
+        const nav = [...document.querySelectorAll("button, a")].find(node =>
+          /حضور و گزارش|الدوام والتقارير|Attendance/i.test((node.textContent || "").trim())
+        )
+        if (!nav) return { error: "no-attendance-nav", text: text().slice(0, 300) }
+        nav.click()
+        await sleep(2500)
+        const row = [...document.querySelectorAll("tbody tr")].find(node => (node.innerText || "").includes("ريم"))
+        if (!row) return { error: "no-sm3-row", text: text().slice(0, 500) }
+        const correct = [...row.querySelectorAll("button")].find(node =>
+          /(تصحيح|اصلاح|Correct)/i.test((node.textContent || "").trim())
+        )
+        if (!correct) return { error: "no-correct-button", text: row.innerText.slice(0, 300) }
+        correct.click()
+        await sleep(800)
+        const dialog = [...document.querySelectorAll('[role="dialog"]')].find(node =>
+          /(تصحيح|اصلاح|Correct)/i.test(node.innerText || "")
+        )
+        if (!dialog) return { error: "no-correction-dialog", text: text().slice(0, 500) }
+        const form = dialog.querySelector("form")
+        if (!form) return { error: "no-correction-form" }
+        form.requestSubmit()
+        for (let i = 0; i < 40; i += 1) {
+          await sleep(250)
+          if (!document.querySelector('[role="dialog"]')) return { saved: true }
+        }
+        return { error: "dialog-remained-open", text: text().slice(0, 500) }
+      })()`
     )
+    if (correction?.error) fail("attendance correction", `${correction.error} :: ${correction.text ?? ""}`)
+    if (!correction.saved) fail("attendance correction", "saving an unchanged correction did not complete")
+    const correctedShift = readOpenShift(seed)
+    if (
+      !correctedShift ||
+      correctedShift.punch_out_at !== null ||
+      correctedShift.status !== "on_break" ||
+      correctedShift.breakLogCount !== 1 ||
+      correctedShift.openBreakLogCount !== 1
+    ) {
+      fail("attendance correction", `saving an unchanged form lost the running break: ${JSON.stringify(correctedShift)}`)
+    }
+    pass("attendance correction", "SM-3 correction saved while on break kept status=on_break and its break log")
 
     const payslip = await evaluate(
       client,
@@ -833,7 +1058,7 @@ async function main() {
           return { error: "renderer-reloaded", text: "document replaced mid-scenario; the admin session was lost" }
         }
         const dashboardNav = [...document.querySelectorAll("button, a")].find(node =>
-          /لوحة التحكم|لوحة الإدارة|Admin dashboard|Dashboard/i.test((node.textContent || "").trim())
+          /لوحة المؤشرات|داشبورد تحلیلی|Overview|Admin dashboard|Dashboard/i.test((node.textContent || "").trim())
         )
         if (dashboardNav) {
           dashboardNav.click()
@@ -866,6 +1091,7 @@ async function main() {
         return {
           fromDashboard: Boolean(panel && viewAll),
           dialogOpen: true,
+          dialogText: dialog.innerText,
           attrs: {
             id: attr("payslip-id"),
             number: attr("payslip-number"),
@@ -884,6 +1110,12 @@ async function main() {
     if (!payslip.fromDashboard) fail("payslip preview", "payroll was not opened from the dashboard panel")
     if (!payslip.dialogOpen) fail("payslip preview", "preview dialog did not open")
     if (!payslip.printButtonEnabled) fail("payslip preview", "print button missing or disabled")
+    if (!String(payslip.dialogText || "").includes(seed.payslip.number)) {
+      fail("payslip print content", `preview does not contain ${seed.payslip.number}: ${String(payslip.dialogText || "").slice(0, 300)}`)
+    }
+    if (!String(payslip.dialogText || "").includes(seed.second.fullName)) {
+      fail("payslip print content", `preview does not contain ${seed.second.fullName}`)
+    }
 
     const expectedSlip = readPayslipExpectation(seed)
     const slipFields = ["id", "number", "periodStart", "periodEnd", "baseMinor", "netMinor", "overtimeMinutes", "overtimeMinor"]
@@ -899,6 +1131,7 @@ async function main() {
       "payslip preview",
       `${expectedSlip.number} ${expectedSlip.periodStart} -> ${expectedSlip.periodEnd} net ${expectedSlip.netMinor} equals the SQL payslip`
     )
+    pass("payslip print content", `preview contains ${seed.payslip.number} and ${seed.second.fullName}; the print receipt is checked separately`)
 
     const printAction = await evaluate(
       client,
@@ -961,7 +1194,7 @@ async function main() {
       `(async () => {
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
         const back = [...document.querySelectorAll("button, a")].find(node =>
-          /لوحة التحكم|لوحة الإدارة|تسجيل دخول الإدارة|ورود مدیر|Admin (login|panel|dashboard)|Dashboard/i.test((node.textContent || "").trim())
+          /لوحة المؤشرات|داشبورد تحلیلی|Overview|Admin dashboard|Dashboard/i.test((node.textContent || "").trim())
         )
         if (back) {
           back.click()
@@ -976,6 +1209,13 @@ async function main() {
         const text = document.body.innerText
         const rows = [...document.querySelectorAll("tbody tr")]
         const rowText = rows.map(row => row.innerText.replace(/\\s+/g, " "))
+        const sm4Row = rowText.find(row => row.includes("فاطمة")) ?? null
+        const printSm4Row = [...document.querySelectorAll('.print-only-section tbody tr')].find(row =>
+          (row.innerText || "").includes("فاطمة")
+        )
+        const printCells = printSm4Row
+          ? [...printSm4Row.querySelectorAll("td")].map(cell => (cell.innerText || "").trim())
+          : []
         return {
           hasEmployee: text.includes("SM-1") && text.includes("SM-2"),
           tableRows: rows.length,
@@ -984,6 +1224,8 @@ async function main() {
           showsWorkedHours: rowText.some(row =>
             row.includes("8") && ["ساعة", "ساعت", "hours", "hour"].some(unit => row.includes(unit))
           ),
+          sm4Row,
+          printCells,
           summaryLine: text.match(/[^\\n]*(?:سجل|سجلات|records?|رکورد)[^\\n]*/i)?.[0] ?? null,
           text
         }
@@ -994,7 +1236,20 @@ async function main() {
     if (report.completedRows < 2 || !report.tableHasBothEmployees || !report.showsWorkedHours) {
       fail("attendance report", `${report.tableRows} table rows, completed=${report.completedRows}, summary=${report.summaryLine ?? "none"}`)
     }
-    pass("attendance report", `${report.completedRows} rows with worked hours=${report.showsWorkedHours} (${report.summaryLine ?? "no summary"})`)
+    const sm4Cells = String(report.sm4Row || "").split(/\s+/)
+    if (!report.sm4Row || !sm4Cells.includes("30") || !sm4Cells.includes("10")) {
+      fail("attendance report", `SM-4 row must show 30 break / 10 net minutes: ${report.sm4Row ?? "missing"}`)
+    }
+    if (
+      !report.printCells.includes("30") ||
+      !report.printCells.some(cell => /^10(\s|$)/.test(String(cell).trim()))
+    ) {
+      fail("attendance print content", `print-only SM-4 row must contain a 30 break cell and a 10-minute net cell, got ${JSON.stringify(report.printCells)}`)
+    }
+    pass(
+      "attendance report",
+      `${report.tableRows} live rows, SM-4 row and print-only row both show 30 break / 10 net minutes (${report.summaryLine ?? "no summary"})`
+    )
 
     const consoleErrors = client.consoleErrors.filter(message => !/Download the React DevTools/i.test(message))
     if (consoleErrors.length > 0) fail("renderer console", consoleErrors.slice(0, 3).join(" | "))
@@ -1022,8 +1277,18 @@ main()
     stopChildren()
     const released = await waitForPortRelease(cdpPort)
     if (!released) log(`warning: CDP port ${cdpPort} is still in use after cleanup`)
-    setTimeout(() => {
-      fs.rmSync(dataDir, { recursive: true, force: true })
-      fs.rmSync(path.join(root, ".smoke-tmp"), { recursive: true, force: true })
-    }, 1500)
+    for (const target of [dataDir, path.join(root, ".smoke-tmp")]) {
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        try {
+          fs.rmSync(target, { recursive: true, force: true })
+          break
+        } catch (error) {
+          if (!["EPERM", "EBUSY", "ENOTEMPTY"].includes(error.code) || attempt === 11) {
+            log(`warning: could not remove ${path.relative(root, target)} (${error.code || error.message})`)
+            break
+          }
+          await sleep(500)
+        }
+      }
+    }
   })

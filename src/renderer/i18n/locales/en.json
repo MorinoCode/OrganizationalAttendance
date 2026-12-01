@@ -32,7 +32,12 @@
     "addEmployees": "Add employees in admin",
     "liveTimer": "Worked so far",
     "lateSuccess": "Clocked in at {{time}} — {{minutes}} min late",
-    "shiftsCount": "shifts today"
+    "shiftsCount": "shifts today",
+    "pinTitle": "Enter personal PIN",
+    "pinPrompt": "Enter your 4-digit PIN to confirm this action.",
+    "cameraReady": "Camera ready — a photo is taken on clock-in/out",
+    "cameraStarting": "Starting camera...",
+    "cameraUnavailable": "No webcam detected (punching still works)"
   },
   "admin": {
     "access": "Admin panel",
@@ -69,7 +74,8 @@
       "unclosedPastShifts": "Unclosed shifts from previous days",
       "allGood": "All active employees clocked in today.",
       "allShiftsClosed": "No open shifts from previous days.",
-      "correctShift": "Correct Shift"
+      "correctShift": "Correct Shift",
+      "openShiftsCount": "Open shifts: {{count}}"
     },
     "analytics": {
       "hoursThisMonth": "Staff worked hours this month",
@@ -81,12 +87,11 @@
       "absenceRate": "Absence rate",
       "absenceHint": "Current month to date",
       "daysPresent": "Days present",
-      "daysLeave": "Leave days",
       "daysAbsent": "Absent days",
       "daysExpected": "Expected days",
       "total": "Total",
       "overtimeTotal": "Range total",
-      "absenceBasis": "Denominator: {{days}} working days × {{employees}} employees = {{expected}} expected days",
+      "absenceBasis": "Expected: {{expected}} working days across {{employees}} employees in {{days}} company working days",
       "noData": "No data recorded to display yet."
     }
   },
@@ -125,6 +130,10 @@
     "noEmployees": "No employees yet.",
     "searchPlaceholder": "Search by name or code...",
     "countSummary": "{{total}} employees — {{active}} active",
+    "kioskPin": "Kiosk 4-digit PIN (optional)",
+    "kioskPinHint": "If set, the employee must enter this 4-digit PIN in the kiosk before clocking in/out.",
+    "pinSet": "PIN active",
+    "clearPin": "Remove PIN",
     "salaryTypes": {
       "fixed_monthly": "Fixed monthly",
       "hourly": "Hourly",
@@ -141,6 +150,7 @@
     "date": "Date",
     "weekday": "Day",
     "employee": "Employee",
+    "absent": "Absent",
     "inTime": "Clock in",
     "outTime": "Clock out",
     "breakMinutes": "Break minutes",
@@ -162,7 +172,13 @@
     "confirmDeleteRecord": "Delete this attendance record? The action is written to the audit log.",
     "openShiftsWarning": "{{count}} unfinished shifts are excluded from payroll until closed or corrected.",
     "lateShort": "Late {{minutes}}m",
-    "earlyLeaveShort": "Early {{minutes}}m"
+    "earlyLeaveShort": "Early {{minutes}}m",
+    "summaryClosedOnly": "Summary totals include closed records only; running shifts are shown live in the table below.",
+    "viewPhotos": "View shift photos",
+    "shiftPhotosTitle": "Shift verification photos",
+    "noPhotoCaptured": "No photo was recorded for this punch.",
+    "photoExpiredOrMissing": "Photo is no longer on disk (expired after 2 months or removed).",
+    "photoRetentionNote": "Verification photos are stored locally and automatically removed after 60 days to save disk space."
   },
   "payroll": {
     "exportPdf": "Export PDF",
@@ -175,6 +191,7 @@
     "searchPayslips": "Search by name, code or period...",
     "deletePayslip": "Delete payslip",
     "confirmDeletePayslip": "Delete this payslip permanently? Keeping it is recommended for your records.",
+    "unsignFirst": "Unsign this payslip before editing or deleting it.",
     "exportPayrollExcel": "Export ledger (Excel)",
     "number": "Payslip no.",
     "period": "Pay period",
@@ -186,7 +203,6 @@
     "bonuses": "Bonuses & allowances",
     "deductions": "Deductions",
     "netAmount": "Net payable",
-    "unpaidLeaveDays": "Unpaid leave days",
     "paymentDate": "Payment date",
     "paymentMethod": "Payment method",
     "paymentMethods": {
@@ -216,8 +232,8 @@
     "selectPromptHint": "Every payslip is stored locally and can be printed at any time",
     "workedSummary": "{{days}} days • {{hours}} worked",
     "noDataWarning": "No completed attendance in this period. Nothing is calculated from data that does not exist.",
+    "recalcFailed": "Attendance totals could not be recalculated. Fix the period or retry before saving.",
     "overtimeHint": "Based on {{hours}} h/day and a {{multiplier}}× multiplier",
-    "deductionHint": "Suggested deduction for unpaid leave days",
     "bonusesHint": "Bonuses & allowances",
     "deductionsHint": "Manual deductions",
     "uncountedOpenShifts": "{{count}} unfinished shifts are not counted",
@@ -281,7 +297,6 @@
     "backupRestoreAction": "Restore now",
     "backupCountEmployees": "Employees",
     "backupCountAttendance": "Attendance records",
-    "backupCountLeaves": "Leaves",
     "backupCountPayslips": "Payslips",
     "backupReason_quit": "On quit",
     "backupReason_interval": "Hourly",
@@ -372,19 +387,28 @@
     "none": "-",
     "success": "Success",
     "notice": "Notice",
-    "error": "Error"
+    "error": "Error",
+    "requiredField": "This field is required.",
+    "invalidField": "Enter a valid value."
   },
   "ai": {
-    "button": "AI Assistant",
-    "buttonHint": "Chat with Platform AI Assistant",
-    "title": "Platform AI Assistant",
-    "subtitle": "Instant answers for attendance, payroll, reports, and settings",
-    "placeholder": "Ask any question about the platform...",
+    "button": "Help",
+    "buttonHint": "Open the built-in help guide",
+    "title": "System help",
+    "subtitle": "Answers from the built-in local knowledge base",
+    "placeholder": "Ask about attendance, payroll, reports, or settings...",
     "send": "Send",
-    "thinking": "Analyzing and generating response...",
+    "thinking": "Searching the local knowledge base...",
     "clearChat": "Clear chat",
-    "welcome": "Hello! I am the platform's AI Assistant. Feel free to ask me anything about attendance logging, payroll calculation, Excel reports, backups, or settings.",
-    "suggestedTitle": "Popular Questions:"
+    "welcome": "Hello! I am the built-in help guide for this attendance and payroll system. Ask me about attendance, payroll, Excel reports, backups, or settings.",
+    "suggestedTitle": "Popular Questions:",
+    "badge": "FAQ",
+    "suggestions": {
+      "attendance": "How do punch-in and break tracking work in the Kiosk?",
+      "shifts": "Can employees log multiple or split shifts on the same day?",
+      "payroll": "How are employee salaries, worked hours, and overtime calculated?",
+      "excel": "What is included in the exported Excel workbooks?"
+    }
   },
   "errors": {
     "unauthorized": "Your admin session expired. Please sign in again.",
@@ -409,9 +433,9 @@
     "invalid_time_range": "Clock-out must be after clock-in.",
     "invalid_date": "Invalid date.",
     "invalid_date_range": "Invalid date range.",
-    "leave_not_found": "Leave record not found.",
     "payslip_not_found": "Payslip not found.",
     "payslip_period_exists": "A payslip for this employee and period already exists. Open it to update the amount.",
+    "payslip_signed_locked": "Unsign this payslip before editing or deleting it.",
     "backup_invalid": "The backup file is not valid.",
     "backup_newer_version": "This backup was created by a newer version of the application.",
     "backup_failed": "The backup could not be created.",
@@ -428,6 +452,9 @@
     "invalid_recovery_key": "Owner verification or recovery key is incorrect.",
     "password_mismatch": "Passwords do not match.",
     "invalid_shift_range": "Invalid shift schedule: the end must be after the start.",
-    "invalid_work_days": "Select at least one working day."
+    "invalid_work_days": "Select at least one working day.",
+    "employee_pin_required": "Please enter the employee 4-digit PIN.",
+    "invalid_employee_pin": "The employee PIN must be a valid 4-digit number.",
+    "invalid_photo": "The captured verification photo is invalid."
   }
 }

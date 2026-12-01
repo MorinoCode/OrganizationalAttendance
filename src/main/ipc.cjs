@@ -12,6 +12,7 @@ const backup = require("./backup.cjs")
 const backupScheduler = require("./backupScheduler.cjs")
 const excelExport = require("./excelExport.cjs")
 const exportJournal = require("./exportJournal.cjs")
+const punchPhotos = require("./punchPhotos.cjs")
 const updater = require("./updater.cjs")
 const time = require("./lib/time.cjs")
 const { AppError, appError, toErrorPayload } = require("./lib/errors.cjs")
@@ -222,10 +223,16 @@ function registerIpcHandlers({ getMainWindow }) {
   handle("attendance:today", ({ employeeId } = {}) => repositories.todayRecords(employeeId))
   handle("attendance:list", data => repositories.listAttendance(data ?? {}), { requiresAuth: true })
   handle("attendance:page", data => repositories.attendancePage(data ?? {}), { requiresAuth: true })
-  handle("attendance:punch-in", ({ employeeId } = {}) => repositories.punchIn(employeeId, { actor: "kiosk" }))
-  handle("attendance:start-break", ({ employeeId } = {}) => repositories.startBreak(employeeId, { actor: "kiosk" }))
-  handle("attendance:end-break", ({ employeeId } = {}) => repositories.endBreak(employeeId, { actor: "kiosk" }))
-  handle("attendance:punch-out", ({ employeeId } = {}) => repositories.punchOut(employeeId, { actor: "kiosk" }))
+  handle("attendance:punch-in", ({ employeeId, pin, photoDataUrl } = {}) =>
+    repositories.punchIn(employeeId, { actor: "kiosk", pin, photoDataUrl, photoRoot: app.getPath("userData") }))
+  handle("attendance:start-break", ({ employeeId, pin } = {}) =>
+    repositories.startBreak(employeeId, { actor: "kiosk", pin }))
+  handle("attendance:end-break", ({ employeeId, pin } = {}) =>
+    repositories.endBreak(employeeId, { actor: "kiosk", pin }))
+  handle("attendance:punch-out", ({ employeeId, pin, photoDataUrl } = {}) =>
+    repositories.punchOut(employeeId, { actor: "kiosk", pin, photoDataUrl, photoRoot: app.getPath("userData") }))
+  handle("attendance:photo", ({ photoPath } = {}) =>
+    punchPhotos.readPunchPhotoDataUrl(app.getPath("userData"), photoPath), { requiresAuth: true })
   handle("attendance:aggregate", data => repositories.aggregateAttendance(data ?? {}), { requiresAuth: true })
   handle("attendance:recalculate", data => repositories.recalculatePeriod(data ?? {}, "admin"), { requiresAuth: true })
   handle("attendance:mark-absences", data => repositories.markAbsences(data ?? {}, "admin"), { requiresAuth: true })
@@ -235,12 +242,6 @@ function registerIpcHandlers({ getMainWindow }) {
   handle("attendance:correct", ({ id, patch } = {}) => repositories.correctAttendance(id, patch ?? {}, "admin"), { requiresAuth: true })
   handle("attendance:delete", ({ id } = {}) => repositories.deleteAttendance(id, "admin"), { requiresAuth: true })
 
-
-  handle("leaves:list", data => repositories.listLeaves(data ?? {}), { requiresAuth: true })
-  handle("leaves:save", data => repositories.saveLeave(data, "admin"), { requiresAuth: true })
-  handle("leaves:delete", ({ id } = {}) => repositories.deleteLeave(id, "admin"), { requiresAuth: true })
-  handle("leaves:unpaid-days", ({ employeeId, fromDate, toDate } = {}) =>
-    repositories.unpaidLeaveDaysInRange(employeeId, fromDate, toDate), { requiresAuth: true })
 
 
   handle("payslips:list", data => repositories.listPayslips(data ?? {}), { requiresAuth: true })

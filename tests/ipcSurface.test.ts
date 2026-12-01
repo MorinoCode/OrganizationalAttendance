@@ -91,7 +91,6 @@ describe("IPC surface", () => {
       "dashboard:insights",
       "employees:list",
       "employees:save",
-      "leaves:save",
       "payslips:save",
       "audit:list",
       "backup:export",

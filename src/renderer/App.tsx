@@ -31,6 +31,29 @@ export const App: React.FC = () => {
   }, [t])
 
   useEffect(() => {
+    const clearValidity = (target: EventTarget | null) => {
+      if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
+        target.setCustomValidity("")
+      }
+    }
+    const localizeInvalid = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return
+      if (target.validity.valueMissing) target.setCustomValidity(t("common.requiredField"))
+      else if (!target.validity.valid) target.setCustomValidity(t("common.invalidField"))
+    }
+    const clearOnInput = (event: Event) => clearValidity(event.target)
+    document.addEventListener("invalid", localizeInvalid, true)
+    document.addEventListener("input", clearOnInput, true)
+    document.addEventListener("change", clearOnInput, true)
+    return () => {
+      document.removeEventListener("invalid", localizeInvalid, true)
+      document.removeEventListener("input", clearOnInput, true)
+      document.removeEventListener("change", clearOnInput, true)
+    }
+  }, [t])
+
+  useEffect(() => {
     void initialize()
   }, [initialize])
 
@@ -147,7 +170,10 @@ export const App: React.FC = () => {
             }}
           />
         ) : (
-          <KioskPunchPage onOpenAdmin={() => (isAdmin ? setView("admin") : setAuthOpen(true))} />
+          <KioskPunchPage
+            isAdmin={isAdmin}
+            onOpenAdmin={() => (isAdmin ? setView("admin") : setAuthOpen(true))}
+          />
         )}
       </main>
 

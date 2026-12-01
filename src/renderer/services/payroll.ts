@@ -61,16 +61,6 @@ export function suggestOvertimeAmountMinor(
   return roundMinor((summary.overtimeMinutes / 60) * rate * multiplier)
 }
 
-export function suggestUnpaidLeaveDeductionMinor(
-  employee: Employee,
-  settings: CompanySettings,
-  unpaidLeaveDays: number
-): number {
-  if (unpaidLeaveDays <= 0) return 0
-  if (employee.salaryType !== "fixed_monthly") return 0
-  return roundMinor(dailyRateMinor(employee, settings) * unpaidLeaveDays)
-}
-
 export interface NetParts {
   baseSalaryMinor: number
   overtimeAmountMinor: number
@@ -82,4 +72,12 @@ export function computeNetMinor(parts: NetParts): number {
   return roundMinor(
     parts.baseSalaryMinor + parts.overtimeAmountMinor + parts.bonusesMinor - parts.deductionsMinor
   )
+}
+
+export function payslipRecalcKey(selection: {
+  employeeId: string
+  periodStart: string
+  periodEnd: string
+}): string {
+  return `${selection.employeeId}|${selection.periodStart}|${selection.periodEnd}`
 }

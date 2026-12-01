@@ -101,6 +101,12 @@
     accent-color: var(--brass);
   }
 
+  /* Native date/time controls are shown through a locale-aware label until the
+     field receives focus; editing then falls back to the platform picker. */
+  .localized-temporal-value:not(:focus)::-webkit-datetime-edit {
+    color: transparent;
+  }
+
   
   .data-table tbody td {
     line-height: 1.45;

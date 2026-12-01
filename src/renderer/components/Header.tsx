@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Calendar, Clock, Globe, LogIn, LogOut, ShieldCheck, Sparkles } from "lucide-react"
 
@@ -35,6 +35,19 @@ export const Header: React.FC<HeaderProps> = ({
   const { t, i18n } = useTranslation()
   const [aiOpen, setAiOpen] = useState(false)
   const [now, setNow] = useState(() => new Date())
+  const headerRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const header = headerRef.current
+    if (!header) return
+    const updateHeight = () => {
+      document.documentElement.style.setProperty("--app-header-height", `${header.getBoundingClientRect().height}px`)
+    }
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
@@ -59,7 +72,7 @@ export const Header: React.FC<HeaderProps> = ({
   })
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[color:var(--line)] bg-[rgba(11,10,8,0.82)] backdrop-blur-xl no-print">
+    <header ref={headerRef} className="sticky top-0 z-40 border-b border-[color:var(--line)] bg-[rgba(11,10,8,0.82)] backdrop-blur-xl no-print">
       <div className="h-px w-full bg-gradient-to-r from-transparent via-[rgba(201,162,75,0.55)] to-transparent" />
       <div className="mx-auto flex min-h-[4.5rem] max-w-[88rem] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-8">
         <button

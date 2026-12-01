@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
-import { FileSpreadsheet, Loader2, Printer, X } from "lucide-react"
+import { Camera, FileSpreadsheet, Loader2, Printer, X } from "lucide-react"
 
 import { api } from "../services/api"
 import { errorKey, isApiError } from "../services/errors"
 import { exportAttendanceExcel } from "../services/excel"
-import { addDays, formatDuration, formatTime, todayKey } from "../services/date"
+import { addDays, formatDate, formatDuration, formatTime, todayKey } from "../services/date"
+import { displayedBreakMinutes, displayedNetMinutes } from "../services/liveAttendance"
 import { AttendanceRecord, CompanySettings, Employee, Language } from "../types"
+import { useFocusTrap } from "../hooks/useFocusTrap"
 import { FeedbackBanner } from "./FeedbackBanner"
+import { LocalizedDateInput } from "./LocalizedTemporalInput"
+import { ShiftPhotosModal } from "./ShiftPhotosModal"
 
 interface EmployeeReportModalProps {
   employee: Employee | null
@@ -33,15 +37,25 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
   const [records, setRecords] = useState<AttendanceRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [viewingPhotos, setViewingPhotos] = useState<AttendanceRecord | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const dialogRef = useFocusTrap<HTMLDivElement>(isOpen && Boolean(employee) && !viewingPhotos)
+
+  useEffect(() => {
+    if (!isOpen) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [isOpen])
 
   useEffect(() => {
     if (!employee || !isOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !loading) onClose()
+      if (event.key === "Escape" && !loading && !viewingPhotos) onClose()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [employee, isOpen, loading, onClose])
+  }, [employee, isOpen, loading, viewingPhotos, onClose])
 
   useEffect(() => {
     if (!employee || !isOpen) return
@@ -71,20 +85,15 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
     }
   }, [employee, isOpen, fromDate, toDate, onSessionEnded, t])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [isOpen, onClose])
-
   if (!isOpen || !employee) return null
 
   const workedDays = new Set(records.filter(r => r.status !== "absent" && r.punchInAt !== null).map(r => r.recordDate)).size
-  const totalMinutes = records.filter(r => r.status !== "absent").reduce((total, record) => total + record.netMinutes, 0)
-  const totalBreaks = records.filter(r => r.status !== "absent").reduce((total, record) => total + record.breakMinutes, 0)
+  const totalMinutes = records
+    .filter(r => r.status !== "absent")
+    .reduce((total, record) => total + displayedNetMinutes(record, now), 0)
+  const totalBreaks = records
+    .filter(r => r.status !== "absent")
+    .reduce((total, record) => total + displayedBreakMinutes(record, now), 0)
 
   const handleExport = async () => {
     try {
@@ -112,9 +121,11 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="employee-report-title"
+        tabIndex={-1}
         className="custom-scrollbar panel max-h-[90vh] w-full max-w-4xl overflow-y-auto p-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[color:var(--line)] pb-4">
@@ -161,7 +172,7 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
         </div>
 
         {error && (
-          <FeedbackBanner tone="error" message={error} onClose={() => setError(null)} />
+          <FeedbackBanner tone="error" message={error} onClose={() => setError(null)} inline />
         )}
 
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -169,11 +180,11 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
             <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="report-from">
               {t("attendance.fromDate")}
             </label>
-            <input
+            <LocalizedDateInput
               id="report-from"
-              type="date"
               value={fromDate}
-              onChange={event => setFromDate(event.target.value)}
+              lang={lang}
+              onChange={setFromDate}
               className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
             />
           </div>
@@ -181,28 +192,13 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
             <label className="mb-1.5 block text-xs font-medium text-slate-400" htmlFor="report-to">
               {t("attendance.toDate")}
             </label>
-            <input
+            <LocalizedDateInput
               id="report-to"
-              type="date"
               value={toDate}
-              onChange={event => setToDate(event.target.value)}
+              lang={lang}
+              onChange={setToDate}
               className="w-full rounded-xl border border-[color:var(--line)] bg-[rgba(255,246,230,0.045)] px-4 py-2 text-sm text-[#f4ece0] focus:border-[rgba(214,171,91,0.6)] focus:outline-none"
             />
-          </div>
-        </div>
-
-        <div className="mt-5 grid grid-cols-3 gap-4">
-          <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
-            <span className="mb-1 block text-xs text-slate-400">{t("payroll.workedDays")}</span>
-            <span className="font-mono text-2xl font-bold text-blue-400">{workedDays}</span>
-          </div>
-          <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
-            <span className="mb-1 block text-xs text-slate-400">{t("attendance.netHours")}</span>
-            <span className="font-mono text-xl font-bold text-emerald-400">{formatDuration(totalMinutes, t("common.hours"), t("common.minutes"))}</span>
-          </div>
-          <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
-            <span className="mb-1 block text-xs text-slate-400">{t("attendance.breakMinutes")}</span>
-            <span className="font-mono text-2xl font-bold text-amber-400">{totalBreaks}</span>
           </div>
         </div>
 
@@ -213,12 +209,27 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
                 {settings.companyName} — {employee.fullName}
               </h4>
               <p className="mt-0.5 text-xs text-slate-400">
-                {fromDate} → {toDate}
+                {formatDate(fromDate, lang)} → {formatDate(toDate, lang)}
               </p>
             </div>
             <span className="rounded-lg bg-slate-800 px-3 py-1 font-mono text-xs font-bold text-blue-300">
               {employee.employeeCode}
             </span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-3 gap-4 px-4">
+            <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
+              <span className="mb-1 block text-xs text-slate-400">{t("payroll.workedDays")}</span>
+              <span className="font-mono text-2xl font-bold text-blue-400">{workedDays}</span>
+            </div>
+            <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
+              <span className="mb-1 block text-xs text-slate-400">{t("attendance.netHours")}</span>
+              <span className="font-mono text-xl font-bold text-emerald-400">{formatDuration(totalMinutes, t("common.hours"), t("common.minutes"))}</span>
+            </div>
+            <div className="rounded-xl border border-[color:var(--line)] bg-[rgba(11,10,8,0.55)] p-4 text-center">
+              <span className="mb-1 block text-xs text-slate-400">{t("attendance.breakMinutes")}</span>
+              <span className="font-mono text-2xl font-bold text-amber-400">{totalBreaks}</span>
+            </div>
           </div>
 
           {loading ? (
@@ -249,12 +260,38 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
                   ) : (
                     records.map(record => (
                       <tr key={record.id} className="transition-colors hover:bg-[rgba(201,162,75,0.05)]">
-                        <td className="p-3 font-mono text-slate-200">{record.recordDate}</td>
-                        <td className="p-3 font-mono text-emerald-400">{formatTime(record.punchInAt, lang)}</td>
-                        <td className="p-3 font-mono text-amber-400">{record.breakMinutes}</td>
-                        <td className="p-3 font-mono text-blue-400">{formatTime(record.punchOutAt, lang)}</td>
+                        <td className="p-3 text-slate-200">{formatDate(record.recordDate, lang)}</td>
+                        <td className="p-3 font-mono text-emerald-400">
+                          <span>{formatTime(record.punchInAt, lang)}</span>
+                          {record.punchInPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setViewingPhotos(record)}
+                              title={t("attendance.viewPhotos")}
+                              aria-label={t("attendance.viewPhotos")}
+                              className="no-print ms-1.5 inline-flex items-center rounded border border-[rgba(70,195,159,0.3)] bg-[rgba(70,195,159,0.1)] p-1 text-[#78dcbc] transition-colors hover:bg-[rgba(70,195,159,0.22)]"
+                            >
+                              <Camera className="h-3 w-3" aria-hidden />
+                            </button>
+                          )}
+                        </td>
+                        <td className="p-3 font-mono text-amber-400">{displayedBreakMinutes(record, now)}</td>
+                        <td className="p-3 font-mono text-blue-400">
+                          <span>{formatTime(record.punchOutAt, lang)}</span>
+                          {record.punchOutPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setViewingPhotos(record)}
+                              title={t("attendance.viewPhotos")}
+                              aria-label={t("attendance.viewPhotos")}
+                              className="no-print ms-1.5 inline-flex items-center rounded border border-[rgba(214,171,91,0.3)] bg-[rgba(214,171,91,0.1)] p-1 text-[#e6c98a] transition-colors hover:bg-[rgba(214,171,91,0.22)]"
+                            >
+                              <Camera className="h-3 w-3" aria-hidden />
+                            </button>
+                          )}
+                        </td>
                         <td className="p-3 font-mono font-bold text-purple-400">
-                          {formatDuration(record.netMinutes, t("common.hours"), t("common.minutes"))}
+                          {formatDuration(displayedNetMinutes(record, now), t("common.hours"), t("common.minutes"))}
                         </td>
                         <td className="p-3">
                           {record.status === "completed"
@@ -274,6 +311,13 @@ export const EmployeeReportModal: React.FC<EmployeeReportModalProps> = ({
           )}
         </div>
       </div>
+
+      <ShiftPhotosModal
+        record={viewingPhotos}
+        lang={lang}
+        onClose={() => setViewingPhotos(null)}
+        onSessionEnded={onSessionEnded}
+      />
     </div>,
     document.body
   )

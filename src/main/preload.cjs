@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld("api", {
     startBreak: data => invoke("attendance:start-break", data),
     endBreak: data => invoke("attendance:end-break", data),
     punchOut: data => invoke("attendance:punch-out", data),
+    photo: (data, token) => invoke("attendance:photo", data, token),
     aggregate: (data, token) => invoke("attendance:aggregate", data, token),
     recalculate: (data, token) => invoke("attendance:recalculate", data, token),
     markAbsences: (data, token) => invoke("attendance:mark-absences", data, token),
@@ -46,12 +47,6 @@ contextBridge.exposeInMainWorld("api", {
   reports: {
     monthClose: (data, token) => invoke("reports:month-close", data, token),
     dashboardInsights: (data, token) => invoke("dashboard:insights", data, token)
-  },
-  leaves: {
-    list: (data, token) => invoke("leaves:list", data, token),
-    save: (data, token) => invoke("leaves:save", data, token),
-    remove: (data, token) => invoke("leaves:delete", data, token),
-    unpaidDays: (data, token) => invoke("leaves:unpaid-days", data, token)
   },
   payslips: {
     list: (data, token) => invoke("payslips:list", data, token),

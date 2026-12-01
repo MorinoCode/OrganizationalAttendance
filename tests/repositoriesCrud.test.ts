@@ -18,7 +18,6 @@ function resetDatabase(): void {
   const db = database.getDb()
   db.exec("DELETE FROM break_logs")
   db.exec("DELETE FROM attendance_records")
-  db.exec("DELETE FROM leaves")
   db.exec("DELETE FROM payslips")
   db.exec("DELETE FROM employees")
   db.exec("DELETE FROM audit_logs")
@@ -162,56 +161,6 @@ describe("attendance correction", () => {
   })
 })
 
-describe("leave records", () => {
-  it("defaults the paid flag from the leave type and falls back to unpaid", () => {
-    const employee = seedEmployee()
-
-    const sick = repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "sick", startDate: "2026-11-02", endDate: "2026-11-03" },
-      "admin"
-    )
-    expect(sick.leaveType).toBe("sick")
-    expect(sick.isPaid).toBe(true)
-
-    const unknown = repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "vacation", startDate: "2026-11-10", endDate: "2026-11-10" },
-      "admin"
-    )
-    expect(unknown.leaveType).toBe("unpaid")
-    expect(unknown.isPaid).toBe(false)
-  })
-
-  it("filters by employee and by overlapping range", () => {
-    const ali = seedEmployee({ employeeCode: "KW-1", fullName: "Ali" })
-    const sara = seedEmployee({ employeeCode: "KW-2", fullName: "Sara" })
-    repositories.saveLeave(
-      { employeeId: ali.id, leaveType: "paid", startDate: "2026-11-02", endDate: "2026-11-03" },
-      "admin"
-    )
-    repositories.saveLeave(
-      { employeeId: sara.id, leaveType: "unpaid", startDate: "2026-11-10", endDate: "2026-11-12" },
-      "admin"
-    )
-
-    expect(repositories.listLeaves()).toHaveLength(2)
-    expect(repositories.listLeaves({ employeeId: ali.id })).toHaveLength(1)
-    expect(repositories.listLeaves({ fromDate: "2026-11-03", toDate: "2026-11-03" })).toHaveLength(1)
-    expect(repositories.listLeaves({ fromDate: "2026-11-04", toDate: "2026-11-09" })).toHaveLength(0)
-    expectCode(() => repositories.listLeaves({ fromDate: "03/11/2026" }), "invalid_date")
-  })
-
-  it("deletes a leave and reports unknown ids", () => {
-    const employee = seedEmployee()
-    const leave = repositories.saveLeave(
-      { employeeId: employee.id, leaveType: "unpaid", startDate: "2026-11-02", endDate: "2026-11-02" },
-      "admin"
-    )
-
-    expect(repositories.deleteLeave(leave.id, "admin")).toEqual({ id: leave.id })
-    expect(repositories.listLeaves()).toHaveLength(0)
-    expectCode(() => repositories.deleteLeave(leave.id, "admin"), "leave_not_found")
-  })
-})
 
 describe("payslip deletion", () => {
   it("removes a payslip and reports unknown ids", () => {

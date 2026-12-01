@@ -101,7 +101,7 @@ describe("automatic backups", () => {
 
     backup.exportToFile(exportPath)
     const preview = backup.inspectBackupFile(exportPath)
-    expect(preview.counts).toEqual({ employees: 1, attendance: 0, leaves: 0, payslips: 0 })
+    expect(preview.counts).toEqual({ employees: 1, attendance: 0, payslips: 0 })
     expect(preview.exportedAt).toBeTruthy()
     expect(preview.schemaVersion).toBeGreaterThanOrEqual(3)
     expect(preview.fileName).toBe("export.json")

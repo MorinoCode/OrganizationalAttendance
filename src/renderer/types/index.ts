@@ -34,6 +34,8 @@ export interface Employee {
   salaryType: SalaryType
   baseRateMinor: number
   isActive: boolean
+  hasHistory: boolean
+  hasPin: boolean
   createdAt: string
   updatedAt?: string
 }
@@ -43,6 +45,7 @@ export interface PublicEmployee {
   fullName: string
   employeeCode: string
   department: string
+  hasPin: boolean
 }
 
 export interface BreakLog {
@@ -63,6 +66,8 @@ export interface AttendanceRecord {
   netMinutes: number
   lateMinutes: number
   earlyLeaveMinutes: number
+  punchInPhoto: string | null
+  punchOutPhoto: string | null
   status: AttendanceStatus
   notes: string
   breaks: BreakLog[]
@@ -83,7 +88,6 @@ export interface Payslip {
   workedMinutes: number
   breakMinutes: number
   overtimeMinutes: number
-  unpaidLeaveDays: number
   baseSalaryMinor: number
   overtimeAmountMinor: number
   bonusesMinor: number
@@ -161,7 +165,6 @@ export interface AuthSession {
 export interface BackupCounts {
   employees: number
   attendance: number
-  leaves: number
   payslips: number
 }
 
@@ -243,7 +246,6 @@ export interface OvertimeTrendPoint {
 export interface AbsenceSummary {
   expectedDays: number
   presentDays: number
-  leaveDays: number
   absentDays: number
   rate: number
   activeEmployees: number
@@ -260,6 +262,7 @@ export interface DashboardInsights {
   overtimeTrend: OvertimeTrendPoint[]
   payrollTrend: { monthKey: string; netAmountMinor: number }[]
   hoursByEmployee: { id: string; name: string; code: string; department: string; minutes: number }[]
+  openShifts: AttendanceRecord[]
   absence: AbsenceSummary
 }
 

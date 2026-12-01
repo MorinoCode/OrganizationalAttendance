@@ -1,7 +1,7 @@
 "use strict"
 
 
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 7
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS company_settings (
@@ -266,12 +266,27 @@ CREATE INDEX IF NOT EXISTS idx_attendance_employee   ON attendance_records (empl
 CREATE INDEX IF NOT EXISTS idx_attendance_status     ON attendance_records (status);
 `
 
+// Leave tracking was removed from the product. Keep historical migrations intact so
+// existing v5 databases upgrade in place, then drop the now-unused table and column.
+const MIGRATION_V6 = `
+DROP TABLE IF EXISTS leaves;
+ALTER TABLE payslips DROP COLUMN unpaid_leave_days;
+`
+
+const MIGRATION_V7 = `
+ALTER TABLE employees ADD COLUMN pin_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE attendance_records ADD COLUMN punch_in_photo TEXT;
+ALTER TABLE attendance_records ADD COLUMN punch_out_photo TEXT;
+`
+
 const MIGRATIONS = [
   { version: 1, sql: MIGRATION_V1 },
   { version: 2, sql: MIGRATION_V2 },
   { version: 3, sql: MIGRATION_V3 },
   { version: 4, sql: MIGRATION_V4 },
-  { version: 5, sql: MIGRATION_V5 }
+  { version: 5, sql: MIGRATION_V5 },
+  { version: 6, sql: MIGRATION_V6 },
+  { version: 7, sql: MIGRATION_V7 }
 ]
 
 function getUserVersion(db) {

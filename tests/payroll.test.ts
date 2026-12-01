@@ -3,9 +3,9 @@ import {
   computeNetMinor,
   dailyRateMinor,
   hourlyRateMinor,
+  payslipRecalcKey,
   suggestBaseSalaryMinor,
-  suggestOvertimeAmountMinor,
-  suggestUnpaidLeaveDeductionMinor
+  suggestOvertimeAmountMinor
 } from "../src/renderer/services/payroll"
 import { AttendanceSummary, CompanySettings, Employee } from "../src/renderer/types"
 
@@ -96,14 +96,15 @@ describe("overtime", () => {
   })
 })
 
-describe("unpaid leave deduction", () => {
-  it("deducts daily rate for monthly staff", () => {
-    expect(suggestUnpaidLeaveDeductionMinor(employee({}), settings, 2)).toBe(23_076)
-  })
+describe("payslip recalculation key", () => {
+  it("changes when the employee or period changes so an edit cannot reuse old totals", () => {
+    const base = { employeeId: "emp-1", periodStart: "2026-11-01", periodEnd: "2026-11-30" }
+    const employeeChanged = { ...base, employeeId: "emp-2" }
+    const periodChanged = { ...base, periodEnd: "2026-12-31" }
 
-  it("does not double-penalise hourly or daily staff", () => {
-    expect(suggestUnpaidLeaveDeductionMinor(employee({ salaryType: "hourly" }), settings, 2)).toBe(0)
-    expect(suggestUnpaidLeaveDeductionMinor(employee({ salaryType: "daily" }), settings, 2)).toBe(0)
+    expect(payslipRecalcKey(base)).not.toBe(payslipRecalcKey(employeeChanged))
+    expect(payslipRecalcKey(base)).not.toBe(payslipRecalcKey(periodChanged))
+    expect(payslipRecalcKey(base)).toBe(payslipRecalcKey({ ...base }))
   })
 })
 
